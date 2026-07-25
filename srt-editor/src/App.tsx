@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clock, Search, Undo2 } from "lucide-react";
+import { Clock, Redo2, Search, Undo2 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { DEFAULT_SETTINGS, hydrateSettings, useAppStore } from "./state/store";
@@ -37,20 +37,40 @@ function App() {
   const workspaceTab = useAppStore((s) => s.workspaceTab);
   const setWorkspaceTab = useAppStore((s) => s.setWorkspaceTab);
   const hasBlocks = useAppStore((s) => s.blocks.length > 0);
-  const canUndoBulk = useAppStore((s) => s.blocksBackup !== null);
-  const undoBulkEdit = useAppStore((s) => s.undoBulkEdit);
+  // The label of the step either button would apply, so it can say what it undoes.
+  const undoLabel = useAppStore(
+    (s) => s.history.past[s.history.past.length - 1]?.label ?? null,
+  );
+  const redoLabel = useAppStore(
+    (s) => s.history.future[s.history.future.length - 1]?.label ?? null,
+  );
+  const undo = useAppStore((s) => s.undo);
+  const redo = useAppStore((s) => s.redo);
   const [dragging, setDragging] = useState(false);
   const [showFind, setShowFind] = useState(false);
   const [showTiming, setShowTiming] = useState(false);
   const t = useT();
 
-  // ⌘F / Ctrl+F opens find & replace while the block list is on screen.
+  // ⌘F opens find & replace; ⌘Z / ⇧⌘Z (and Ctrl+Y) step the block history.
+  // Undo works from inside a textarea on purpose: the fields are controlled by
+  // the store, so the webview's own undo has nothing correct to restore.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      if (!e.metaKey && !e.ctrlKey) return;
+      // A dialog is its own world — never edit the blocks behind it.
+      if ((e.target as HTMLElement | null)?.closest?.(".modal")) return;
+      const key = e.key.toLowerCase();
+      if (key === "f") {
         e.preventDefault();
         setShowFind(true);
         useAppStore.getState().setWorkspaceTab("blocks");
+      } else if (key === "z") {
+        e.preventDefault();
+        if (e.shiftKey) useAppStore.getState().redo();
+        else useAppStore.getState().undo();
+      } else if (key === "y") {
+        e.preventDefault();
+        useAppStore.getState().redo();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -192,16 +212,32 @@ function App() {
               {t("workspace.captions")}
             </button>
             <span className="spacer" />
-            {canUndoBulk && (
-              <button
-                className="icon-only"
-                title={t("tools.undoHint")}
-                aria-label={t("tools.undoHint")}
-                onClick={() => undoBulkEdit()}
-              >
-                <Undo2 size={14} />
-              </button>
-            )}
+            <button
+              className="icon-only"
+              disabled={undoLabel === null}
+              title={
+                undoLabel
+                  ? t("tools.undoWhat", { what: t(undoLabel) })
+                  : t("tools.undo")
+              }
+              aria-label={t("tools.undo")}
+              onClick={() => undo()}
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              className="icon-only"
+              disabled={redoLabel === null}
+              title={
+                redoLabel
+                  ? t("tools.redoWhat", { what: t(redoLabel) })
+                  : t("tools.redo")
+              }
+              aria-label={t("tools.redo")}
+              onClick={() => redo()}
+            >
+              <Redo2 size={14} />
+            </button>
             <button
               className="icon-only"
               disabled={!hasBlocks}

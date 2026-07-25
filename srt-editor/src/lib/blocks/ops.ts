@@ -234,3 +234,38 @@ export function removeBlock(
 ): SubtitleBlock[] {
   return blocks.filter((b) => b.id !== id);
 }
+
+/**
+ * Whether two lists say the same thing. Ops rebuild the objects they touch even
+ * when the values land back where they were — clamped retiming, a re-committed
+ * timecode — so identity is too weak a test for "did anything change?". The
+ * undo history uses this to avoid recording steps that undo nothing.
+ */
+export function sameBlockList(
+  a: SubtitleBlock[],
+  b: SubtitleBlock[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every((x, i) => {
+    const y = b[i];
+    return (
+      x.id === y.id &&
+      x.start === y.start &&
+      x.end === y.end &&
+      x.text === y.text &&
+      sameTranslations(x.translations, y.translations)
+    );
+  });
+}
+
+function sameTranslations(
+  a: Record<string, string> | undefined,
+  b: Record<string, string> | undefined,
+): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a ?? {});
+  const bKeys = Object.keys(b ?? {});
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((k) => a?.[k] === b?.[k]);
+}

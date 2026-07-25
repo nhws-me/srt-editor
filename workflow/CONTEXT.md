@@ -97,6 +97,40 @@ the media element's duration: regions, retiming and editing keep working, and th
 log explains why the track is empty. Covered by `src-tauri/tests/waveform.rs`
 (`cargo test --test waveform -- --ignored`, needs ffmpeg).
 
+## Undo history
+
+`src/lib/history/stack.ts` is a generic snapshot stack (`past` / `future` of
+entries holding the state *before* their change, a label, a coalesce key and a
+timestamp). The store keeps one over the block list, and **every** block-editing
+action goes through the store's local `edit()` helper, which:
+
+- records nothing when `sameBlockList` says the new list carries the same values
+  (a re-committed timecode, a merge on the first block) — so undo never has a
+  step that does nothing visible;
+- passes a **coalesce key** for gestures that arrive as a stream —
+  `text:<id>`, `translation:<id>:<lang>`, `times:<id>` — collapsing changes that
+  start within 700 ms into one step;
+- passes a **label** that is a dictionary key (`history.*`), so the buttons can
+  name the step they will apply in the interface's language.
+
+Adding a new block edit means calling `edit()` with a label, not `set({blocks})`.
+`setBlocks` (open/generate) and `closeWorkspace` reset the history — a new
+document has nothing behind it. ⌘Z / ⇧⌘Z / Ctrl+Y are bound in `App.tsx` and
+work from inside a textarea on purpose: the fields are controlled by the store,
+so the webview's own undo has nothing correct to restore.
+
+## Waveform zoom
+
+`src/lib/waveform/zoom.ts` owns the levels (4–600 px/s, `FIT` = fill the pane)
+and `wheelIntent`, which decides zoom-vs-pan for a wheel event. **A plain
+vertical scroll zooms**; Shift, or a horizontal wheel, pans. Requiring
+Ctrl/⌘/Alt — as it did until 0.5.3 — made zoom unreachable on Windows, where
+WebView2 claims Ctrl+scroll for its own page zoom before the page sees a usable
+event. Deltas reported in lines or pages (Windows mice) are scaled onto
+Chromium's 100 px notch, and one event is bounded to 3 notches. `PlayerPane`
+binds the listener **non-passive and in the capture phase** so the gesture is
+the app's before wavesurfer's scroller sees it.
+
 ## Retiming rule
 
 `setBlockTimes` is the only path that changes block times — the timecode fields (typing, arrows, wheel, drag-scrub) and waveform region drag/resize all route through it. Editing one block ripples onto neighbours so the list never overlaps: the previous block's end is pulled back, the next block's start is pushed out, cascading until a neighbour already clears. Squeezed blocks keep `MIN_BLOCK_DURATION` (0.05 s), and a block cannot start before `index * MIN_BLOCK_DURATION` so earlier blocks always have room. Times round to whole milliseconds, which is SRT's resolution.

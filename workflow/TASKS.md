@@ -10,7 +10,6 @@ Rules for all agents:
 
 ## Pending
 - [ ] **T-011** — Bundle ffmpeg as Tauri sidecar binary so users don't need system ffmpeg
-- [ ] **T-012** — Undo/redo for block edits
 - [ ] **T-015** — Parallel chunk transcription with concurrency limit + retry on 429
 - [ ] **T-018** — Thinking-level / temperature controls in Settings, passed through to `generationConfig`
 
@@ -37,6 +36,8 @@ Rules for all agents:
 - [ ] **T-038** — Resizable height for the player in the `top` layout (only width is resizable today)
 
 ## Done
+- [x] **T-012** — Undo/redo across the whole block list: snapshot stack in `src/lib/history/stack.ts`, every store edit records a labelled step, keystroke/nudge runs coalesce, no-op edits record nothing, ⌘Z/⇧⌘Z/Ctrl+Y plus two toolbar arrows. Replaces the one-step bulk-edit undo _(claude-code, 2026-07-25)_
+- [x] **T-060** — Waveform wheel zoom was unreachable on Windows (WebView2 takes Ctrl+scroll for its page zoom): a plain scroll now zooms, Shift/horizontal scroll pans, line- and page-mode deltas are scaled, and ⌘/Ctrl with `+`/`−`/`0` zooms from the keyboard (`src/lib/waveform/zoom.ts`) _(claude-code, 2026-07-25)_
 - [x] **T-047** — Export menu: original, per-language, original+translation stacked, or every language into a folder; file names from a Settings prefix + `{media}/{project}/{lang}/{date}` pattern with a live preview _(claude-code, 2026-07-22)_
 - [x] **T-046** — Drag-and-drop a video, audio file or `.srt` onto the window, and a Close button that clears media, blocks and the open project _(claude-code, 2026-07-22)_
 - [x] **T-045** — Multi-language subtitles: `SubtitleBlock.translations`, editable rows under each block's source text, an optional second overlay line, and SQLite schema v2 (`projects.translations`) to persist them _(claude-code, 2026-07-22)_

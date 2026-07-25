@@ -8,6 +8,44 @@ The version lives in `package.json` and is propagated to `src-tauri/Cargo.toml` 
 
 ## [Unreleased]
 
+## [0.5.3] — 2026-07-25
+
+### Added
+
+- **Undo and redo across the whole block list** — `⌘Z` / `Ctrl+Z` steps back
+  and `⇧⌘Z` / `Ctrl+Y` forward through every edit: text, timecodes, waveform
+  drags, merge, cut, delete, find & replace, batch retiming, translations and
+  language removal. The two arrows above the list do the same and their tooltip
+  names the step they will apply, in the interface's language. Up to 200 steps
+  are kept in each direction.
+  - A burst of keystrokes in one block, or a run of arrow-key nudges on one
+    timecode, collapses into a **single** step rather than one per character.
+  - An edit that leaves every value where it was — a re-committed timecode, a
+    merge on the first block — records nothing, so undo never has a step that
+    does nothing visible.
+  - Opening media, generating or opening subtitles starts a fresh history: that
+    is a different document.
+  - This replaces the one-step "undo the last bulk edit" button, which only ever
+    covered replace-all and batch retiming.
+
+### Fixed
+
+- **The waveform zooms with the wheel on Windows** — zoom required
+  `Ctrl`/`⌘`/`Alt`+scroll, and on Windows WebView2 claims Ctrl+scroll for its
+  own page zoom before the page gets a usable event, so the waveform could only
+  be zoomed with the toolbar buttons. A **plain scroll now zooms** (the waveform
+  has nothing to scroll vertically), **Shift+scroll or a sideways wheel pans**,
+  and the modifier still works for anyone used to it. Wheel notches reported in
+  lines or pages — which Windows mice do and macOS trackpads do not — are
+  scaled properly instead of being read as one full step, and one event can no
+  longer jump straight to a zoom limit.
+- **`⌘/Ctrl` with `+`, `−` or `0`** zooms in, out and back to the whole clip,
+  for mice and trackpads the webview handles its own way.
+- **The zoom hint no longer says `⌘`** on a platform that has no such key, and
+  it now mentions panning.
+- **Loading new media resets the zoom readout** — a fresh waveform always draws
+  the whole clip, but the label kept the previous file's level.
+
 ## [0.5.2] — 2026-07-25
 
 ### Fixed

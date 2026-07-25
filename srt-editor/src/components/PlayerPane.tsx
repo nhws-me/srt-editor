@@ -28,13 +28,14 @@ import {
 } from "lucide-react";
 import { waveformPeaks, type Waveform } from "../lib/audio/tauri";
 import { THEME_EVENT, waveColors } from "../lib/theme";
+import {
+  FIT,
+  ZOOM_STEP,
+  clampZoom,
+  fitZoom,
+  wheelIntent,
+} from "../lib/waveform/zoom";
 import { CaptionPreview } from "./CaptionPreview";
-
-/** Waveform zoom in pixels per second; `FIT` lets the whole clip fill the pane. */
-const FIT = 0;
-const ZOOM_MIN = 4;
-const ZOOM_MAX = 600;
-const ZOOM_FACTOR = 1.4;
 
 const REGION_COLOR = "rgba(210, 120, 47, 0.14)";
 const REGION_COLOR_ALT = "rgba(210, 120, 47, 0.26)";
@@ -134,6 +135,8 @@ export function PlayerPane() {
   const draggingRef = useRef(false);
   const [ready, setReady] = useState(false);
   const [zoom, setZoom] = useState<number>(FIT);
+  /** The live level for the wheel and key handlers, which stay bound across zooms. */
+  const zoomRef = useRef<number>(FIT);
   /** Peaks to draw; `null` while they are still being decoded. */
   const [wave, setWave] = useState<Waveform | null>(null);
   const [waveError, setWaveError] = useState<string | null>(null);
@@ -239,6 +242,9 @@ export function PlayerPane() {
     });
     ws.on("ready", () => {
       setReady(true);
+      // A fresh instance draws the whole clip, whatever the last one showed.
+      zoomRef.current = FIT;
+      setZoom(FIT);
       appendLog("Waveform rendered", "ok");
     });
     ws.on("error", (e) => appendLog(`Waveform error: ${e}`, "err"));
@@ -393,40 +399,62 @@ export function PlayerPane() {
   const applyZoom = useCallback((next: number) => {
     const ws = wsRef.current;
     if (!ws) return;
+    zoomRef.current = next;
     setZoom(next);
     if (next === FIT) ws.setOptions({ fillParent: true, minPxPerSec: 1 });
     else ws.zoom(next);
   }, []);
 
-  // Modifier + wheel zooms; a plain wheel keeps scrolling the waveform.
+  const zoomBy = useCallback(
+    (factor: number) => {
+      const ws = wsRef.current;
+      const container = waveRef.current;
+      if (!ws || !container) return;
+      const current = zoomRef.current;
+      const base =
+        current === FIT
+          ? fitZoom(container.clientWidth, ws.getDuration())
+          : current;
+      applyZoom(clampZoom(base * factor));
+    },
+    [applyZoom],
+  );
+
+  // Scroll to zoom, Shift+scroll to pan. The listener is registered in the
+  // capture phase and non-passive so the gesture is ours before wavesurfer's
+  // scroller — or the webview's own page zoom — can claim it.
   useEffect(() => {
     const container = waveRef.current;
     if (!container || !ready) return;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey && !e.altKey) return;
+      const intent = wheelIntent(e);
+      if (intent.kind !== "zoom") return;
       e.preventDefault();
-      const ws = wsRef.current;
-      const base =
-        zoom === FIT
-          ? container.clientWidth / Math.max(ws?.getDuration() ?? 1, 0.001)
-          : zoom;
-      const scaled = e.deltaY < 0 ? base * ZOOM_FACTOR : base / ZOOM_FACTOR;
-      applyZoom(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, scaled)));
+      zoomBy(intent.factor);
     };
-    container.addEventListener("wheel", onWheel, { passive: false });
-    return () => container.removeEventListener("wheel", onWheel);
-  }, [ready, zoom, applyZoom]);
+    container.addEventListener("wheel", onWheel, {
+      passive: false,
+      capture: true,
+    });
+    return () =>
+      container.removeEventListener("wheel", onWheel, { capture: true });
+  }, [ready, zoomBy]);
 
-  const zoomBy = (factor: number) => {
-    const ws = wsRef.current;
-    const container = waveRef.current;
-    if (!ws || !container) return;
-    const base =
-      zoom === FIT
-        ? container.clientWidth / Math.max(ws.getDuration(), 0.001)
-        : zoom;
-    applyZoom(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, base * factor)));
-  };
+  // ⌘/Ctrl with +, − or 0 zooms too: a mouse without a usable wheel, a
+  // trackpad the webview interprets its own way, or simply a keyboard user.
+  useEffect(() => {
+    if (!ready) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      if (e.key === "+" || e.key === "=") zoomBy(ZOOM_STEP);
+      else if (e.key === "-" || e.key === "_") zoomBy(1 / ZOOM_STEP);
+      else if (e.key === "0") applyZoom(FIT);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ready, zoomBy, applyZoom]);
 
   if (!mediaUrl) {
     return (
@@ -530,10 +558,10 @@ export function PlayerPane() {
         </p>
       )}
       <div className="wave-controls">
-        <button onClick={() => zoomBy(1 / ZOOM_FACTOR)} title={t("player.zoomOut")}>
+        <button onClick={() => zoomBy(1 / ZOOM_STEP)} title={t("player.zoomOut")}>
           −
         </button>
-        <button onClick={() => zoomBy(ZOOM_FACTOR)} title={t("player.zoomIn")}>
+        <button onClick={() => zoomBy(ZOOM_STEP)} title={t("player.zoomIn")}>
           +
         </button>
         <button

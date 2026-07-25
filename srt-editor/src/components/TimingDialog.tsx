@@ -17,7 +17,7 @@ export function TimingDialog({ onClose }: { onClose: () => void }) {
   const applyOffset = () => {
     const secs = Number(offset);
     if (!Number.isFinite(secs) || secs === 0) return;
-    applyBulkEdit(shiftBlocks(blocks, secs));
+    applyBulkEdit(shiftBlocks(blocks, secs), "history.timing");
     toast.ok(t("tools.shifted", { count: blocks.length, secs }));
     onClose();
   };
@@ -25,7 +25,7 @@ export function TimingDialog({ onClose }: { onClose: () => void }) {
   const applyStretch = () => {
     const f = Number(factor);
     if (!Number.isFinite(f) || f <= 0 || f === 1) return;
-    applyBulkEdit(stretchBlocks(blocks, f));
+    applyBulkEdit(stretchBlocks(blocks, f), "history.timing");
     toast.ok(t("tools.stretched", { count: blocks.length, factor: f }));
     onClose();
   };

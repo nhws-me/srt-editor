@@ -9,6 +9,7 @@ import {
   updateBlockText,
   removeBlock,
   updateBlockTranslation,
+  sameBlockList,
   MIN_BLOCK_DURATION,
 } from "./ops";
 import { findActiveBlock } from "./active";
@@ -294,5 +295,35 @@ describe("translations across edits", () => {
   it("removes a language when its text is cleared", () => {
     const out = updateBlockTranslation(translated(), "a", "th", "  ");
     expect(out[0].translations).toBeUndefined();
+  });
+});
+
+describe("sameBlockList", () => {
+  it("sees rebuilt objects carrying the same values as unchanged", () => {
+    const before = blocks();
+    const after = before.map((b) => ({ ...b }));
+    expect(sameBlockList(before, after)).toBe(true);
+  });
+
+  it("spots a changed time, text, length or translation", () => {
+    const before = blocks();
+    expect(sameBlockList(before, setBlockTimes(before, "b", 1.2, 2))).toBe(false);
+    expect(sameBlockList(before, updateBlockText(before, "b", "TWO"))).toBe(false);
+    expect(sameBlockList(before, removeBlock(before, "b"))).toBe(false);
+    expect(
+      sameBlockList(before, updateBlockTranslation(before, "b", "th", "สอง")),
+    ).toBe(false);
+  });
+
+  it("compares translations by value, not by reference", () => {
+    const before = blocks();
+    before[0].translations = { th: "หนึ่ง" };
+    const after = before.map((b) => ({
+      ...b,
+      translations: b.translations ? { ...b.translations } : undefined,
+    }));
+    expect(sameBlockList(before, after)).toBe(true);
+    after[0].translations = { th: "หนึ่ง", en: "one" };
+    expect(sameBlockList(before, after)).toBe(false);
   });
 });

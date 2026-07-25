@@ -30,7 +30,7 @@ export function FindReplaceBar({ onClose }: { onClose: () => void }) {
       toast.info(t("tools.noMatches"));
       return;
     }
-    applyBulkEdit(next);
+    applyBulkEdit(next, "history.replaceAll");
     toast.ok(t("tools.replaced", { count: replaced }));
   };
 

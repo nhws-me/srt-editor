@@ -165,3 +165,15 @@ Never commit a key — pass it via the environment.
 **Date**: 2026-07-22
 **Context**: Committing a pane width to the store on every pointer-move re-renders the block list and the waveform mid-drag, which stutters and can fight wavesurfer's region drag.
 **Rule**: Continuous gestures write to a custom property on the DOM node (`Splitter` sets `--sidebar-w` / `--process-w` on `.app`) and commit to the store only on release.
+
+## Rule: Never require a modifier for a gesture the webview may claim
+**Added by**: claude-code
+**Date**: 2026-07-25
+**Context**: Waveform zoom was `Ctrl/⌘/Alt`+scroll. On macOS that is what a trackpad pinch sends, so it worked; on Windows WebView2 treats Ctrl+scroll as its own page zoom and the page never gets a usable event, leaving the waveform impossible to zoom with the wheel. The bug was invisible on the development machine.
+**Rule**: A gesture the user must be able to perform cannot depend on a modifier the host webview may intercept. Make the modifier optional (plain scroll zooms, Shift+scroll pans), add a keyboard route (`⌘/Ctrl` with `+`/`−`/`0`), and keep the buttons. Decide zoom-vs-pan in a pure function (`lib/waveform/zoom.ts`) with tests covering line-mode deltas — Windows mice report `deltaMode: 1`, macOS trackpads never do, so the platform you cannot test is exactly the one the maths differs for. Bind wheel listeners non-passive and in the capture phase.
+
+## Rule: Every block edit goes through the store's `edit()` helper
+**Added by**: claude-code
+**Date**: 2026-07-25
+**Context**: Undo/redo (T-012) replaced a single `blocksBackup` snapshot. An action that writes `set({blocks})` directly is silently missing from the history, and the user finds out by pressing ⌘Z and watching the wrong thing come back.
+**Rule**: Block-list changes call `edit(state, next, label, coalesce?)` in `src/state/store.ts` — never `set({blocks})`. The label is a `history.*` dictionary key so the buttons can name the step; pass a coalesce key for anything that arrives as a stream (keystrokes, arrow nudges, drags) so one gesture is one undo step. `edit()` drops changes that leave every value where it was, so ops that clamp or no-op need no guard of their own.

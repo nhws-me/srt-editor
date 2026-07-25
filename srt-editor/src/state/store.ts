@@ -9,7 +9,15 @@ import {
   updateBlockText,
   updateBlockTranslation,
   removeBlock,
+  sameBlockList,
 } from "../lib/blocks/ops";
+import {
+  emptyHistory,
+  record,
+  redo as redoStep,
+  undo as undoStep,
+  type History,
+} from "../lib/history/stack";
 import { applyTranslations, stripLanguage } from "../lib/translate/batch";
 import {
   DEFAULT_TRANSLATION,
@@ -31,7 +39,7 @@ import {
   DEFAULT_EXPORT_PATTERN,
   DEFAULT_EXPORT_PREFIX,
 } from "../lib/srt/naming";
-import { isUiLanguage, type UiLanguage } from "../lib/i18n";
+import { isUiLanguage, type TKey, type UiLanguage } from "../lib/i18n";
 import { isThemeMode, type ThemeMode } from "../lib/theme";
 import { migrateLegacySettings } from "../lib/settings/legacy";
 import { getSetting, setSetting } from "../lib/db/projects";
@@ -170,6 +178,12 @@ function persistSettings(settings: Settings) {
 
 export type MediaKind = "video" | "audio";
 
+/**
+ * Undo history over the block list. Labels are dictionary keys so the buttons
+ * can name what they are about to undo in the interface's own language.
+ */
+export type BlockHistory = History<SubtitleBlock[], TKey>;
+
 /** Which view fills the block-list zone. */
 export type WorkspaceTab = "blocks" | "captions";
 
@@ -192,8 +206,8 @@ interface AppState {
   /** Polled by the run between requests; see `requestStopTranslation`. */
   translateStopRequested: boolean;
   currentTime: number;
-  /** Snapshot taken before the last bulk edit (replace-all / retiming), for one-step undo. */
-  blocksBackup: SubtitleBlock[] | null;
+  /** Snapshots of the block list, one per edit; see `lib/history/stack.ts`. */
+  history: BlockHistory;
   settings: Settings;
   /** Row id of the open project, or null when nothing has been saved yet. */
   projectId: number | null;
@@ -232,9 +246,10 @@ interface AppState {
   cutAtCaret: (id: string, caret: number | null) => void;
   setTimes: (id: string, start: number, end: number) => void;
   remove: (id: string) => void;
-  /** Replace the whole list, keeping the previous list for `undoBulkEdit`. */
-  applyBulkEdit: (blocks: SubtitleBlock[]) => void;
-  undoBulkEdit: () => void;
+  /** Replace the whole list in one undoable step (replace-all, batch retiming). */
+  applyBulkEdit: (blocks: SubtitleBlock[], label?: TKey) => void;
+  undo: () => void;
+  redo: () => void;
   saveSettings: (s: Settings) => void;
   setLayout: (layout: Layout) => void;
   setTheme: (theme: ThemeMode) => void;
@@ -248,6 +263,25 @@ interface AppState {
 }
 
 let logId = 0;
+
+/**
+ * One undoable edit: record the list as it was, then swap in the new one.
+ * A change that leaves every value where it was records nothing, so undo never
+ * has a step that does nothing visible. `coalesce` groups a run of changes —
+ * keystrokes in one block, a burst of arrow-key nudges — into a single step.
+ */
+function edit(
+  state: Pick<AppState, "blocks" | "history">,
+  next: SubtitleBlock[],
+  label: TKey,
+  coalesce: string | null = null,
+): Partial<AppState> {
+  if (sameBlockList(state.blocks, next)) return {};
+  return {
+    blocks: next,
+    history: record(state.history, state.blocks, label, { coalesce }),
+  };
+}
 
 export const useAppStore = create<AppState>((set) => ({
   mediaPath: null,
@@ -265,14 +299,20 @@ export const useAppStore = create<AppState>((set) => ({
   exportProgress: null,
   translateStopRequested: false,
   currentTime: 0,
-  blocksBackup: null,
+  history: emptyHistory<SubtitleBlock[], TKey>(),
   settings: loadSettings(),
   projectId: null,
   projectName: "Untitled project",
   env: { ffmpeg: null, dbSchema: null },
 
   setMedia: (path, url, kind) =>
-    set({ mediaPath: path, mediaUrl: url, mediaKind: kind, blocks: [] }),
+    set({
+      mediaPath: path,
+      mediaUrl: url,
+      mediaKind: kind,
+      blocks: [],
+      history: emptyHistory<SubtitleBlock[], TKey>(),
+    }),
   appendLog: (message, status = "info") =>
     set((s) => ({
       log: [
@@ -347,32 +387,63 @@ export const useAppStore = create<AppState>((set) => ({
     }),
   requestStopTranslation: () => set({ translateStopRequested: true }),
   setCurrentTime: (currentTime) => set({ currentTime }),
-  // A fresh list (open, generate) makes any bulk-edit backup meaningless.
-  setBlocks: (blocks) => set({ blocks, blocksBackup: null }),
-  applyBulkEdit: (blocks) => set((s) => ({ blocks, blocksBackup: s.blocks })),
-  undoBulkEdit: () =>
-    set((s) =>
-      s.blocksBackup ? { blocks: s.blocksBackup, blocksBackup: null } : s,
-    ),
+  // A fresh list (open, generate) belongs to another document: nothing before
+  // it is worth stepping back into.
+  setBlocks: (blocks) =>
+    set({ blocks, history: emptyHistory<SubtitleBlock[], TKey>() }),
+  applyBulkEdit: (blocks, label = "history.bulk") =>
+    set((s) => edit(s, blocks, label)),
+  undo: () =>
+    set((s) => {
+      const step = undoStep(s.history, s.blocks);
+      return step ? { blocks: step.state, history: step.history } : {};
+    }),
+  redo: () =>
+    set((s) => {
+      const step = redoStep(s.history, s.blocks);
+      return step ? { blocks: step.state, history: step.history } : {};
+    }),
   editText: (id, text) =>
-    set((s) => ({ blocks: updateBlockText(s.blocks, id, text) })),
+    set((s) =>
+      edit(s, updateBlockText(s.blocks, id, text), "history.text", `text:${id}`),
+    ),
   editTranslation: (id, lang, text) =>
-    set((s) => ({ blocks: updateBlockTranslation(s.blocks, id, lang, text) })),
+    set((s) =>
+      edit(
+        s,
+        updateBlockTranslation(s.blocks, id, lang, text),
+        "history.translationText",
+        `translation:${id}:${lang}`,
+      ),
+    ),
   applyTranslationBatch: (lang, indices, results) =>
-    set((s) => ({
-      blocks: applyTranslations(s.blocks, lang, indices, results),
-    })),
+    set((s) =>
+      edit(
+        s,
+        applyTranslations(s.blocks, lang, indices, results),
+        "history.translate",
+      ),
+    ),
   dropLanguage: (lang) =>
-    set((s) => ({ blocks: stripLanguage(s.blocks, lang) })),
-  mergePrev: (id) => set((s) => ({ blocks: mergeWithPrevious(s.blocks, id) })),
-  mergeNext: (id) => set((s) => ({ blocks: mergeWithNext(s.blocks, id) })),
+    set((s) => edit(s, stripLanguage(s.blocks, lang), "history.dropLanguage")),
+  mergePrev: (id) =>
+    set((s) => edit(s, mergeWithPrevious(s.blocks, id), "history.merge")),
+  mergeNext: (id) =>
+    set((s) => edit(s, mergeWithNext(s.blocks, id), "history.merge")),
   split: (id, wordIndex) =>
-    set((s) => ({ blocks: splitBlock(s.blocks, id, wordIndex) })),
+    set((s) => edit(s, splitBlock(s.blocks, id, wordIndex), "history.cut")),
   cutAtCaret: (id, caret) =>
-    set((s) => ({ blocks: cutBlockAtCaret(s.blocks, id, caret) })),
+    set((s) => edit(s, cutBlockAtCaret(s.blocks, id, caret), "history.cut")),
   setTimes: (id, start, end) =>
-    set((s) => ({ blocks: setBlockTimes(s.blocks, id, start, end) })),
-  remove: (id) => set((s) => ({ blocks: removeBlock(s.blocks, id) })),
+    set((s) =>
+      edit(
+        s,
+        setBlockTimes(s.blocks, id, start, end),
+        "history.times",
+        `times:${id}`,
+      ),
+    ),
+  remove: (id) => set((s) => edit(s, removeBlock(s.blocks, id), "history.delete")),
   saveSettings: (settings) => {
     persistSettings(settings);
     set({ settings });
@@ -404,7 +475,7 @@ export const useAppStore = create<AppState>((set) => ({
       mediaUrl: null,
       mediaKind: "video",
       blocks: [],
-      blocksBackup: null,
+      history: emptyHistory<SubtitleBlock[], TKey>(),
       currentTime: 0,
       progress: null,
       translateProgress: null,
