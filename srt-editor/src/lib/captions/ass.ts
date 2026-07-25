@@ -266,7 +266,14 @@ function layerEvents(
 
     // none / fade / pop: pre-wrap with the shared breaker; WrapStyle 2 keeps
     // libass from re-wrapping our breaks.
-    const lines = wrapCaptionLines(raw, maxWidthPx, fontPx, family, layer.bold);
+    const lines = wrapCaptionLines(
+      raw,
+      maxWidthPx,
+      fontPx,
+      family,
+      layer.bold,
+      layer.language,
+    );
     const body = lines.map(escapeAssText).join("\\N");
     return [line(block.start, block.end, `${anchor}${animationTags(layer)}`, body)];
   });

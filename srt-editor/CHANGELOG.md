@@ -8,6 +8,26 @@ The version lives in `package.json` and is propagated to `src-tauri/Cargo.toml` 
 
 ## [Unreleased]
 
+## [0.5.2] — 2026-07-25
+
+### Fixed
+
+- **Thai captions now wrap** — a Thai (or Chinese/Japanese) line is written
+  without spaces, so the wrapper saw the whole sentence as one unbreakable word
+  and let it run off the frame. Long runs are now broken at real word
+  boundaries from the browser's dictionary segmenter, and only between glyph
+  clusters as a last resort, so a tone mark never leaves its consonant. The
+  burned MP4 breaks at the same points.
+- **Caption background box no longer cuts the text short** — the preview
+  clamped the caption to 90% of the frame in CSS while the pre-broken text
+  could not re-wrap, so the box ended mid-sentence and the text kept going past
+  it. The box now hugs the wrapped lines, matching the export, which never had
+  that clamp.
+- **Preview re-measures once web fonts load** — line breaks come from canvas
+  text measurement, which falls back to a system font until Sarabun/Kanit and
+  friends have loaded; the preview now re-wraps when fonts finish loading
+  instead of keeping the fallback's wrong break points.
+
 ## [0.5.1] — 2026-07-24
 
 ### Added

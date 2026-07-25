@@ -123,7 +123,14 @@ function LayerSpan({
   // breaks match the export.
   const staticLines = wordy
     ? []
-    : wrapCaptionLines(text, maxWidthPx, fontPx, family, layer.bold);
+    : wrapCaptionLines(
+        text,
+        maxWidthPx,
+        fontPx,
+        family,
+        layer.bold,
+        layer.language,
+      );
   const wordLines: TimedWord[][] = wordy
     ? layoutWords(
         timedWords(text, block.start, block.end, layer.language),
@@ -247,6 +254,20 @@ export function CaptionPreview({
   // node on every render, plus a guarded re-measure that converges to the live
   // size — both size changes and node swaps now keep the font in step.
   const [frame, setFrame] = useState({ w: 0, h: 0 });
+
+  // Line breaks come from canvas text measurement, and canvas measures a
+  // web font only once it has loaded — before that it silently falls back to a
+  // system font and wraps at the wrong width (very visible in Thai, where the
+  // fallback is much narrower than Sarabun/Kanit). Re-render when fonts finish
+  // loading so every layer re-measures with its real font.
+  const [, bumpFonts] = useState(0);
+  useEffect(() => {
+    const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+    if (!fonts) return;
+    const bump = () => bumpFonts((n) => n + 1);
+    fonts.addEventListener("loadingdone", bump);
+    return () => fonts.removeEventListener("loadingdone", bump);
+  }, []);
   const roRef = useRef<ResizeObserver | null>(null);
   const nodeRef = useRef<HTMLElement | null>(null);
   useEffect(() => {

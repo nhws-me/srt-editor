@@ -801,7 +801,9 @@ button.cap-template.current {
 .caption-preview {
   position: absolute;
   transform: translate(var(--cap-tx, -50%), var(--cap-ty, -50%));
-  max-width: 90%;
+  /* No max-width: the lines are pre-broken in JS to the layer's own wrap width,
+     and a CSS clamp only cut the background box short while the unwrappable
+     (white-space: pre) text kept running past it. */
   padding: 0.1em 0.35em;
   border-radius: 4px;
   line-height: 1.3;

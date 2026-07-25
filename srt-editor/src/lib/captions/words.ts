@@ -10,6 +10,7 @@
  * tests in some environments) it falls back to whitespace splitting.
  */
 
+import { segmenter } from "./segment";
 import { canMeasure, widthOf } from "./wrap";
 
 /** One word plus any trailing separators, and its share of the block time. */
@@ -28,26 +29,6 @@ export interface TimedWord {
   end: number;
 }
 
-let cache: Map<string, Intl.Segmenter> | null = null;
-
-/** A cached word segmenter for `locale`, or null where unsupported. */
-function segmenter(locale: string): Intl.Segmenter | null {
-  if (typeof Intl === "undefined" || typeof Intl.Segmenter !== "function") {
-    return null;
-  }
-  if (!cache) cache = new Map();
-  const key = locale || "und";
-  const hit = cache.get(key);
-  if (hit) return hit;
-  try {
-    const seg = new Intl.Segmenter(locale || undefined, { granularity: "word" });
-    cache.set(key, seg);
-    return seg;
-  } catch {
-    return null;
-  }
-}
-
 /** Whitespace fallback: keep each word's trailing spaces so it renders spaced. */
 function whitespaceTokens(text: string): WordToken[] {
   const parts = text.match(/\S+\s*/g);
@@ -63,7 +44,7 @@ function whitespaceTokens(text: string): WordToken[] {
  */
 export function tokenizeCaption(text: string, locale = ""): WordToken[] {
   const flat = text.replace(/\r?\n/g, " ");
-  const seg = segmenter(locale);
+  const seg = segmenter(locale, "word");
   if (!seg) return whitespaceTokens(flat);
 
   const tokens: WordToken[] = [];

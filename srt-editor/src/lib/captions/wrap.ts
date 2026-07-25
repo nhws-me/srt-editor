@@ -11,6 +11,8 @@
  * returned unwrapped; the export path always runs in the browser.
  */
 
+import { breakableWords, graphemes } from "./segment";
+
 let ctx: CanvasRenderingContext2D | null | undefined;
 
 function measurer(): CanvasRenderingContext2D | null {
@@ -73,26 +75,43 @@ export function assFontScale(family: string, bold: boolean): number {
   return ratio > 0.5 && ratio < 3 ? ratio : 1;
 }
 
-/** Break one word that is itself wider than the line (long CJK/Thai runs). */
+/**
+ * Break one whitespace-delimited run that is itself wider than the line — the
+ * normal case for Thai and CJK, which write a whole sentence without spaces.
+ * Breaks at the run's own word boundaries first, and only falls back to
+ * grapheme clusters for a single word still too wide to fit.
+ */
 function hardBreak(
   word: string,
   max: number,
   fontPx: number,
   family: string,
   bold: boolean,
+  locale: string,
 ): string[] {
   const lines: string[] = [];
   let cur = "";
-  for (const ch of word) {
-    const next = cur + ch;
-    if (cur && widthOf(next, fontPx, family, bold) > max) {
-      lines.push(cur);
-      cur = ch;
-    } else {
-      cur = next;
+  const flush = () => {
+    if (cur) lines.push(cur);
+    cur = "";
+  };
+  for (const piece of breakableWords(word, locale)) {
+    if (cur && widthOf(cur + piece, fontPx, family, bold) <= max) {
+      cur += piece;
+      continue;
+    }
+    flush();
+    if (widthOf(piece, fontPx, family, bold) <= max) {
+      cur = piece;
+      continue;
+    }
+    // A single word wider than the line: split it between glyph clusters.
+    for (const cluster of graphemes(piece)) {
+      if (cur && widthOf(cur + cluster, fontPx, family, bold) > max) flush();
+      cur += cluster;
     }
   }
-  if (cur) lines.push(cur);
+  flush();
   return lines;
 }
 
@@ -107,6 +126,7 @@ export function wrapCaptionLines(
   fontPx: number,
   family: string,
   bold: boolean,
+  locale = "",
 ): string[] {
   const paragraphs = text.split(/\r?\n/);
   if (!measurer() || maxWidthPx <= 0 || fontPx <= 0) return paragraphs;
@@ -121,14 +141,15 @@ export function wrapCaptionLines(
     let line = "";
     for (const word of words) {
       const candidate = line ? `${line} ${word}` : word;
-      if (!line || widthOf(candidate, fontPx, family, bold) <= maxWidthPx) {
+      if (widthOf(candidate, fontPx, family, bold) <= maxWidthPx) {
         line = candidate;
         continue;
       }
-      // Word doesn't fit on the current line.
-      out.push(line);
+      // Word doesn't fit on the current line. An overlong first word still has
+      // to be broken — Thai/CJK sentences arrive as one space-less "word".
+      if (line) out.push(line);
       if (widthOf(word, fontPx, family, bold) > maxWidthPx) {
-        const pieces = hardBreak(word, maxWidthPx, fontPx, family, bold);
+        const pieces = hardBreak(word, maxWidthPx, fontPx, family, bold, locale);
         line = pieces.pop() ?? "";
         out.push(...pieces);
       } else {
