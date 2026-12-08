@@ -30,6 +30,8 @@ export interface TranscriptionSettings {
   apiKey: string;
   model: string;
   prompt: string;
+  /** Optional domain vocabulary (comma or newline separated) appended to the prompt. */
+  vocabulary: string;
   /** Seconds of audio per request, 30–1800. */
   chunkSecs: number;
   /**
@@ -48,6 +50,7 @@ export const DEFAULT_TRANSCRIPTION: TranscriptionSettings = {
   apiKey: "",
   model: DEFAULT_MODEL,
   prompt: DEFAULT_PROMPT,
+  vocabulary: "",
   chunkSecs: DEFAULT_CHUNK_SECS,
   agentCmd: "",
 };
@@ -63,6 +66,7 @@ export function normalizeTranscription(
     baseUrl: spec.editableBaseUrl ? settings.baseUrl : spec.baseUrl,
     // Settings saved before 0.5.0 predate the field.
     agentCmd: settings.agentCmd ?? "",
+    vocabulary: settings.vocabulary ?? "",
     chunkSecs: Math.min(
       MAX_CHUNK_SECS,
       Math.max(MIN_CHUNK_SECS, Math.round(settings.chunkSecs) || DEFAULT_CHUNK_SECS),

@@ -351,6 +351,10 @@ export const en = {
   "batch.status.error": "Failed",
   "batch.budgetReached": "Monthly budget cap reached — queue stopped.",
   "batch.finished": "Batch finished: {done} transcribed, {error} failed.",
+  "batch.removeItem": "Remove from queue",
+  "settings.vocabulary": "Custom vocabulary / glossary",
+  "settings.vocabularyPlaceholder":
+    "Comma or newline separated, e.g. ปฏิจจสมุปบาท, ขันธ์ 5, วิสุทธิวาจา",
 } as const;
 
 export type TKey = keyof typeof en;

@@ -11,3 +11,19 @@ Rules:
 - Segments must not overlap and must be in chronological order.
 - Skip music and silence; do not invent words.
 - Return ONLY a JSON array of {start, end, text} objects.`;
+
+/**
+ * Append an optional domain vocabulary / glossary (comma or newline separated)
+ * to the transcription prompt so specialized terms are spelled consistently.
+ */
+export function buildTranscriptionPrompt(
+  basePrompt: string,
+  vocabulary?: string,
+): string {
+  const terms = (vocabulary ?? "")
+    .split(/[\n,]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (terms.length === 0) return basePrompt;
+  return `${basePrompt}\n\nDomain vocabulary / preferred spelling (use these exact spellings when spoken): ${terms.join(", ")}.`;
+}

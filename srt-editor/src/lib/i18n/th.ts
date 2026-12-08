@@ -341,4 +341,8 @@ export const th: Dict = {
   "batch.status.error": "ล้มเหลว",
   "batch.budgetReached": "ใช้โควต้าครบเพดานรายเดือนแล้ว — หยุดคิวอัตโนมัติ",
   "batch.finished": "จบคิวแล้ว: สำเร็จ {done} ไฟล์, ล้มเหลว {error} ไฟล์",
+  "batch.removeItem": "นำออกจากคิว",
+  "settings.vocabulary": "คลังคำศัพท์เฉพาะทาง (เช่น ศัพท์ธรรมะ / บาลี)",
+  "settings.vocabularyPlaceholder":
+    "คั่นด้วยจุลภาคหรือขึ้นบรรทัดใหม่ เช่น ปฏิจจสมุปบาท, ขันธ์ 5, วิสุทธิวาจา",
 };

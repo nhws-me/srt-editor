@@ -68,6 +68,10 @@ export function mergeQueueItems(
   return [...existing, ...added];
 }
 
+export function removeQueueItem(items: BatchItem[], path: string): BatchItem[] {
+  return items.filter((item) => item.path !== path);
+}
+
 export function applySkipSetting(
   items: BatchItem[],
   skipExistingSrt: boolean,

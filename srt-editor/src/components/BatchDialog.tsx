@@ -24,6 +24,7 @@ import {
   isQuotaOrAuthError,
   mergeQueueItems,
   onedriveFreeSpace,
+  removeQueueItem,
   scanMediaFolder,
   summarizeQueue,
   type BatchItem,
@@ -433,6 +434,25 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
           </label>
         </div>
 
+        <label className="batch-vocab">
+          <span>{t("settings.vocabulary")}</span>
+          <textarea
+            rows={2}
+            value={settings.transcription.vocabulary}
+            placeholder={t("settings.vocabularyPlaceholder")}
+            disabled={running}
+            onChange={(e) =>
+              saveSettings({
+                ...settings,
+                transcription: {
+                  ...settings.transcription,
+                  vocabulary: e.target.value,
+                },
+              })
+            }
+          />
+        </label>
+
         <div className="batch-actions">
           <button type="button" onClick={addFolder} disabled={running}>
             <FolderPlus size={14} /> {t("batch.addFolder")}
@@ -512,6 +532,18 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
                   {t(`batch.status.${item.status}`)}
                   {item.costUsd ? ` · ${formatUsd(item.costUsd)}` : ""}
                 </span>
+                <button
+                  type="button"
+                  className="icon-only batch-remove"
+                  disabled={running}
+                  title={t("batch.removeItem")}
+                  aria-label={t("batch.removeItem")}
+                  onClick={() =>
+                    setItems((prev) => removeQueueItem(prev, item.path))
+                  }
+                >
+                  <X size={12} />
+                </button>
               </div>
             ))
           )}

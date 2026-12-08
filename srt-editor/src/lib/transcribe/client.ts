@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { buildTranscriptionPrompt } from "../gemini/prompt";
 import { providerApi } from "../translate/providers";
 import type { TranscriptionSettings } from "./types";
 
@@ -30,11 +31,12 @@ export async function transcribeChunkWithUsage(
   settings: TranscriptionSettings,
   chunkPath: string,
 ): Promise<TranscribeResult> {
+  const prompt = buildTranscriptionPrompt(settings.prompt, settings.vocabulary);
   if (settings.provider === "acp") {
     const text = await invoke<string>("acp_transcribe_chunk", {
       chunkPath,
       command: settings.agentCmd,
-      prompt: settings.prompt,
+      prompt,
     });
     return {
       segments: parseSegmentsJson(text),
@@ -49,7 +51,7 @@ export async function transcribeChunkWithUsage(
       baseUrl: settings.baseUrl,
       apiKey: settings.apiKey,
       model: settings.model,
-      prompt: settings.prompt,
+      prompt,
     },
   );
   return {
@@ -62,12 +64,13 @@ export async function transcribeChunk(
   settings: TranscriptionSettings,
   chunkPath: string,
 ): Promise<RawSegment[]> {
+  const prompt = buildTranscriptionPrompt(settings.prompt, settings.vocabulary);
   const text =
     settings.provider === "acp"
       ? await invoke<string>("acp_transcribe_chunk", {
           chunkPath,
           command: settings.agentCmd,
-          prompt: settings.prompt,
+          prompt,
         })
       : await invoke<string>("transcribe_chunk", {
           chunkPath,
@@ -75,7 +78,7 @@ export async function transcribeChunk(
           baseUrl: settings.baseUrl,
           apiKey: settings.apiKey,
           model: settings.model,
-          prompt: settings.prompt,
+          prompt,
         });
   return parseSegmentsJson(text);
 }

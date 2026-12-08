@@ -4,6 +4,7 @@ import {
   buildQueueItems,
   isQuotaOrAuthError,
   mergeQueueItems,
+  removeQueueItem,
   summarizeQueue,
   type ScannedMedia,
 } from "./queue";
@@ -58,5 +59,11 @@ describe("batch queue helpers", () => {
     expect(isQuotaOrAuthError("Gemini returned 403 Forbidden: API key invalid")).toBe(true);
     expect(isQuotaOrAuthError("Quota exceeded for metric")).toBe(true);
     expect(isQuotaOrAuthError("ffmpeg failed: corrupt stream")).toBe(false);
+  });
+
+  it("removes a specific item by path", () => {
+    const items = buildQueueItems([sample("a.mp3"), sample("b.mp3")], false);
+    const next = removeQueueItem(items, items[0].path);
+    expect(next.map((i) => i.name)).toEqual(["b.mp3"]);
   });
 });

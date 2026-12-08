@@ -621,6 +621,17 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   }
                 />
               </label>
+              <label>
+                {t("settings.vocabulary")}
+                <textarea
+                  rows={3}
+                  value={draft.transcription.vocabulary}
+                  placeholder={t("settings.vocabularyPlaceholder")}
+                  onChange={(e) =>
+                    patchStage("transcription", { vocabulary: e.target.value })
+                  }
+                />
+              </label>
               <button
                 onClick={() =>
                   patchStage("transcription", { prompt: DEFAULT_PROMPT })
