@@ -1,14 +1,27 @@
 import { listen } from "@tauri-apps/api/event";
-import { extractAudioChunks } from "../audio/tauri";
-import { transcribeChunk, type RawSegment } from "../transcribe/client";
+import { cleanupChunkDir, extractAudioChunks } from "../audio/tauri";
+import {
+  transcribeChunkWithUsage,
+  type RawSegment,
+  type UsageInfo,
+} from "../transcribe/client";
 import { offsetSegments, segmentsToBlocks } from "../audio/merge";
 import { providerSpec } from "../translate/providers";
+import {
+  addMonthlyUsage,
+  currentMonthKey,
+  estimateCostUsd,
+  getMonthlyUsage,
+  isBudgetExceeded,
+} from "../budget/usage";
 import type { SubtitleBlock } from "../blocks/types";
 import type { Settings } from "../../state/store";
 
 export interface GenerateCallbacks {
   log: (message: string, status?: "info" | "run" | "ok" | "err") => void;
   progress: (done: number, total: number) => void;
+  shouldStop?: () => boolean;
+  onChunkUsage?: (usage: UsageInfo, costUsd: number) => void;
 }
 
 /** Live agent activity streamed from Rust while an ACP chunk runs. */
@@ -52,6 +65,17 @@ export async function generateBlocks(
   }
   /** What is doing the transcribing, for the log lines. */
   const engine = viaAcp ? transcription.agentCmd.trim() : transcription.model;
+  const budget = settings.budget;
+  const month = currentMonthKey();
+
+  if (!viaAcp && budget.monthlyLimitUsd > 0) {
+    const current = await getMonthlyUsage(month).catch(() => null);
+    if (current && isBudgetExceeded(current.estimatedUsd, budget.monthlyLimitUsd)) {
+      throw new Error(
+        `Monthly budget limit reached ($${current.estimatedUsd.toFixed(2)} / $${budget.monthlyLimitUsd.toFixed(2)})`,
+      );
+    }
+  }
 
   cb.log("Step 1/3 — extracting and chunking audio…", "run");
   const chunks = await extractAudioChunks(mediaPath, transcription.chunkSecs);
@@ -71,6 +95,17 @@ export async function generateBlocks(
   const all: RawSegment[] = [];
   try {
     for (const [i, chunk] of chunks.entries()) {
+      if (cb.shouldStop?.()) {
+        throw new Error("Stopped by user");
+      }
+      if (!viaAcp && budget.monthlyLimitUsd > 0) {
+        const current = await getMonthlyUsage(month).catch(() => null);
+        if (current && isBudgetExceeded(current.estimatedUsd, budget.monthlyLimitUsd)) {
+          throw new Error(
+            `Monthly budget limit reached ($${current.estimatedUsd.toFixed(2)} / $${budget.monthlyLimitUsd.toFixed(2)})`,
+          );
+        }
+      }
       cb.progress(i, chunks.length);
       const label = `Chunk ${i + 1}/${chunks.length}`;
       cb.log(
@@ -78,8 +113,25 @@ export async function generateBlocks(
         "run",
       );
       const startedAt = Date.now();
-      const segments = await transcribeChunk(transcription, chunk.path);
+      const { segments, usage } = await transcribeChunkWithUsage(
+        transcription,
+        chunk.path,
+      );
       const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+      const costUsd = estimateCostUsd(
+        usage.inputTokens,
+        usage.outputTokens,
+        budget.pricing,
+      );
+      if (usage.inputTokens > 0 || usage.outputTokens > 0) {
+        await addMonthlyUsage(
+          month,
+          usage.inputTokens,
+          usage.outputTokens,
+          costUsd,
+        ).catch(() => {});
+        cb.onChunkUsage?.(usage, costUsd);
+      }
       cb.log(
         `${label}: ${segments.length} segment(s) received in ${elapsed}s`,
         "ok",
@@ -88,6 +140,7 @@ export async function generateBlocks(
     }
   } finally {
     unlisten?.();
+    await cleanupChunkDir(chunks.map((c) => c.path)).catch(() => {});
   }
   cb.progress(chunks.length, chunks.length);
 

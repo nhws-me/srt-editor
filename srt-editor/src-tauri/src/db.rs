@@ -32,6 +32,17 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE projects ADD COLUMN translations TEXT;
     "#,
+    // v3 — monthly API token and estimated USD spend tracking for budget guard.
+    r#"
+    CREATE TABLE monthly_usage (
+        month         TEXT PRIMARY KEY,
+        input_tokens  INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        estimated_usd REAL NOT NULL DEFAULT 0.0,
+        requests      INTEGER NOT NULL DEFAULT 0,
+        updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    "#,
 ];
 
 pub struct Db(pub Mutex<Connection>);
@@ -245,6 +256,81 @@ pub fn settings_set(db: tauri::State<'_, Db>, key: String, value: String) -> Res
     Ok(())
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSummary {
+    pub month: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub estimated_usd: f64,
+    pub requests: i64,
+}
+
+fn query_usage_month(conn: &Connection, month: &str) -> Result<UsageSummary, String> {
+    conn.query_row(
+        "SELECT month, input_tokens, output_tokens, estimated_usd, requests
+         FROM monthly_usage WHERE month = ?1",
+        params![month],
+        |r| {
+            Ok(UsageSummary {
+                month: r.get(0)?,
+                input_tokens: r.get(1)?,
+                output_tokens: r.get(2)?,
+                estimated_usd: r.get(3)?,
+                requests: r.get(4)?,
+            })
+        },
+    )
+    .or_else(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => Ok(UsageSummary {
+            month: month.to_string(),
+            input_tokens: 0,
+            output_tokens: 0,
+            estimated_usd: 0.0,
+            requests: 0,
+        }),
+        other => Err(err(other)),
+    })
+}
+
+#[tauri::command]
+pub fn usage_get_month(db: tauri::State<'_, Db>, month: String) -> Result<UsageSummary, String> {
+    let conn = db.0.lock().map_err(err)?;
+    query_usage_month(&conn, &month)
+}
+
+#[tauri::command]
+pub fn usage_add(
+    db: tauri::State<'_, Db>,
+    month: String,
+    input_tokens: i64,
+    output_tokens: i64,
+    estimated_usd: f64,
+) -> Result<UsageSummary, String> {
+    let conn = db.0.lock().map_err(err)?;
+    conn.execute(
+        "INSERT INTO monthly_usage (month, input_tokens, output_tokens, estimated_usd, requests, updated_at)
+         VALUES (?1, ?2, ?3, ?4, 1, datetime('now'))
+         ON CONFLICT(month) DO UPDATE SET
+            input_tokens  = input_tokens + excluded.input_tokens,
+            output_tokens = output_tokens + excluded.output_tokens,
+            estimated_usd = estimated_usd + excluded.estimated_usd,
+            requests      = requests + 1,
+            updated_at    = datetime('now')",
+        params![month, input_tokens, output_tokens, estimated_usd],
+    )
+    .map_err(err)?;
+    query_usage_month(&conn, &month)
+}
+
+#[tauri::command]
+pub fn usage_reset_month(db: tauri::State<'_, Db>, month: String) -> Result<UsageSummary, String> {
+    let conn = db.0.lock().map_err(err)?;
+    conn.execute("DELETE FROM monthly_usage WHERE month = ?1", params![month])
+        .map_err(err)?;
+    query_usage_month(&conn, &month)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,5 +412,37 @@ mod tests {
             count_cues("1\n00:00:00,000 --> 00:00:01,000\na\n\n2\n00:00:01,000 --> 00:00:02,000\nb\n"),
             2
         );
+    }
+
+    #[test]
+    fn v3_tracks_monthly_usage() {
+        let conn = migrated();
+        let empty = query_usage_month(&conn, "2026-12").unwrap();
+        assert_eq!(empty.requests, 0);
+        assert_eq!(empty.estimated_usd, 0.0);
+
+        conn.execute(
+            "INSERT INTO monthly_usage (month, input_tokens, output_tokens, estimated_usd, requests)
+             VALUES (?1, ?2, ?3, ?4, 1)",
+            params!["2026-12", 1000, 200, 0.15],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO monthly_usage (month, input_tokens, output_tokens, estimated_usd, requests)
+             VALUES (?1, ?2, ?3, ?4, 1)
+             ON CONFLICT(month) DO UPDATE SET
+                input_tokens = input_tokens + excluded.input_tokens,
+                output_tokens = output_tokens + excluded.output_tokens,
+                estimated_usd = estimated_usd + excluded.estimated_usd,
+                requests = requests + 1",
+            params!["2026-12", 500, 100, 0.05],
+        )
+        .unwrap();
+
+        let sum = query_usage_month(&conn, "2026-12").unwrap();
+        assert_eq!(sum.input_tokens, 1500);
+        assert_eq!(sum.output_tokens, 300);
+        assert_eq!(sum.requests, 2);
+        assert!((sum.estimated_usd - 0.20).abs() < 1e-9);
     }
 }

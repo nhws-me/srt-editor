@@ -8,6 +8,16 @@ export interface RawSegment {
   text: string;
 }
 
+export interface UsageInfo {
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface TranscribeResult {
+  segments: RawSegment[];
+  usage: UsageInfo;
+}
+
 /**
  * Transcribe one audio chunk; returns segments timed relative to the chunk.
  *
@@ -16,6 +26,38 @@ export interface RawSegment {
  * Gemini native, an OpenAI-compatible chat completion, or — for `acp` — a
  * locally installed agent driven over the Agent Client Protocol.
  */
+export async function transcribeChunkWithUsage(
+  settings: TranscriptionSettings,
+  chunkPath: string,
+): Promise<TranscribeResult> {
+  if (settings.provider === "acp") {
+    const text = await invoke<string>("acp_transcribe_chunk", {
+      chunkPath,
+      command: settings.agentCmd,
+      prompt: settings.prompt,
+    });
+    return {
+      segments: parseSegmentsJson(text),
+      usage: { inputTokens: 0, outputTokens: 0 },
+    };
+  }
+  const res = await invoke<{ text: string; usage: UsageInfo }>(
+    "transcribe_chunk_with_usage",
+    {
+      chunkPath,
+      api: providerApi(settings.provider),
+      baseUrl: settings.baseUrl,
+      apiKey: settings.apiKey,
+      model: settings.model,
+      prompt: settings.prompt,
+    },
+  );
+  return {
+    segments: parseSegmentsJson(res.text),
+    usage: res.usage ?? { inputTokens: 0, outputTokens: 0 },
+  };
+}
+
 export async function transcribeChunk(
   settings: TranscriptionSettings,
   chunkPath: string,

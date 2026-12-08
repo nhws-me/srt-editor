@@ -26,6 +26,9 @@ export const extractAudioChunks = (
 ): Promise<ChunkInfo[]> =>
   invoke("extract_audio_chunks", { inputPath, chunkSecs });
 
+export const cleanupChunkDir = (chunkPaths: string[]): Promise<void> =>
+  invoke("cleanup_chunk_dir", { chunkPaths });
+
 export const saveTextFile = (path: string, contents: string): Promise<void> =>
   invoke("save_text_file", { path, contents });
 

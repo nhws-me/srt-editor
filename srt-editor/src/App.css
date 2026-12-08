@@ -1541,3 +1541,155 @@ button.tab.current {
   margin: 6px 0 0;
   font-size: 11px;
 }
+
+/* Batch Queue modal */
+.batch-modal {
+  width: min(720px, 92vw);
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.batch-budget-box {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  background: var(--bg-elev, rgba(255, 255, 255, 0.02));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.batch-budget-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.batch-budget-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.batch-budget-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.batch-budget-fill.danger {
+  background: var(--err);
+}
+
+.batch-budget-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.batch-budget-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.batch-budget-inputs input {
+  width: 100%;
+  font-size: 12px;
+  padding: 4px 6px;
+}
+
+.batch-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12px;
+}
+
+.batch-options .checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.batch-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.batch-summary {
+  font-size: 12px;
+}
+
+.batch-list {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow-y: auto;
+  max-height: 300px;
+  min-height: 120px;
+}
+
+.batch-list .empty-hint {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.batch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.batch-row:last-child {
+  border-bottom: none;
+}
+
+.batch-cloud-icon {
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+}
+
+.batch-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.batch-done .batch-status {
+  color: var(--ok, #4ade80);
+}
+
+.batch-error .batch-status {
+  color: var(--err);
+}
+
+.batch-running .batch-status {
+  color: var(--accent);
+}

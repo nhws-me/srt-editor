@@ -5,6 +5,7 @@ import {
   Columns2,
   Database,
   FileVideo,
+  FolderClock,
   Languages,
   Loader2,
   Info,
@@ -27,6 +28,7 @@ import { translateBlocks } from "../lib/translate/run";
 import { AUDIO_EXT, VIDEO_EXT } from "../lib/media/kind";
 import { APP_VERSION } from "../lib/version";
 import { ProjectsDialog } from "./ProjectsDialog";
+import { BatchDialog } from "./BatchDialog";
 import { ExportMenu } from "./ExportMenu";
 import { AboutDialog } from "./AboutDialog";
 import { OpProgress } from "./OpProgress";
@@ -42,6 +44,7 @@ export function Toolbar() {
   const t = useT();
   const [showSettings, setShowSettings] = useState(false);
   const [showProjects, setShowProjects] = useState(false);
+  const [showBatch, setShowBatch] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
 
   const pickMedia = async () => {
@@ -217,6 +220,9 @@ export function Toolbar() {
       <button onClick={() => setShowProjects(true)} title={t("toolbar.projectsHint")}>
         <Database size={14} /> {t("toolbar.projects")}
       </button>
+      <button onClick={() => setShowBatch(true)} disabled={busy} title={t("toolbar.batchHint")}>
+        <FolderClock size={14} /> {t("toolbar.batch")}
+      </button>
       <button
         onClick={closeWorkspace}
         disabled={!store.mediaPath && store.blocks.length === 0}
@@ -290,6 +296,7 @@ export function Toolbar() {
         </Suspense>
       )}
       {showProjects && <ProjectsDialog onClose={() => setShowProjects(false)} />}
+      {showBatch && <BatchDialog onClose={() => setShowBatch(false)} />}
       {showAbout && <AboutDialog onClose={() => setShowAbout(false)} />}
     </header>
   );

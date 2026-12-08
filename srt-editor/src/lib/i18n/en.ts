@@ -321,6 +321,36 @@ export const en = {
   "log.projectImported": "Imported “{name}” (exported by v{app}) — Save to keep it here",
   "log.projectMediaMissing":
     "The media “{name}” is not on this machine — open your own copy to see the video",
+
+  "toolbar.batch": "Batch Queue",
+  "toolbar.batchHint": "Transcribe a folder of media files one by one (OneDrive friendly)",
+
+  "batch.title": "Batch Transcription Queue",
+  "batch.addFolder": "Add Folder…",
+  "batch.clear": "Clear",
+  "batch.retryFailed": "Retry Failed",
+  "batch.start": "Start Queue",
+  "batch.stop": "Stop",
+  "batch.stopping": "Stopping…",
+  "batch.close": "Close",
+  "batch.empty": "Pick one or more folders (e.g. OneDrive) to scan for audio/video files.",
+  "batch.recursive": "Include subfolders",
+  "batch.skipExisting": "Skip files that already have .srt",
+  "batch.exportTxt": "Also save .txt transcript",
+  "batch.freeSpace": "Free OneDrive space after each file",
+  "batch.budgetLabel": "Monthly budget ({month})",
+  "batch.budgetCap": "Monthly cap ($)",
+  "batch.inputPrice": "Input $/1M tok",
+  "batch.outputPrice": "Output $/1M tok",
+  "batch.resetUsage": "Reset month",
+  "batch.summary": "{done}/{total} done · {pending} pending · {skipped} skipped · {error} failed",
+  "batch.status.pending": "Pending",
+  "batch.status.skipped": "Skipped",
+  "batch.status.running": "Running",
+  "batch.status.done": "Done",
+  "batch.status.error": "Failed",
+  "batch.budgetReached": "Monthly budget cap reached — queue stopped.",
+  "batch.finished": "Batch finished: {done} transcribed, {error} failed.",
 } as const;
 
 export type TKey = keyof typeof en;

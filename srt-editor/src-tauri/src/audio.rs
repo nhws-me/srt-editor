@@ -307,6 +307,41 @@ pub fn extract_audio_chunks(
     Ok(chunks)
 }
 
+/// Remove the temporary directory holding a run's WAV chunks.
+/// Only deletes directories directly inside `<temp_dir>/srt-editor` so arbitrary
+/// paths can never be removed.
+#[tauri::command]
+pub fn cleanup_chunk_dir(chunk_paths: Vec<String>) -> Result<(), String> {
+    let base = std::env::temp_dir().join("srt-editor");
+    let Some(first) = chunk_paths.first() else {
+        return Ok(());
+    };
+    let Some(parent) = Path::new(first).parent() else {
+        return Ok(());
+    };
+    if parent.parent() != Some(base.as_path()) {
+        return Ok(());
+    }
+    if parent.exists() {
+        std::fs::remove_dir_all(parent).map_err(|e| format!("cannot remove temp chunks: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Purge any leftover `<temp_dir>/srt-editor/*` chunk directories from previous runs.
+pub fn purge_old_temp_chunks() {
+    let base = std::env::temp_dir().join("srt-editor");
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::bucket_of;

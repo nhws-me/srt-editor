@@ -7,6 +7,8 @@ Rules for all agents:
 4. Only one agent should own a task at a time — don't start a task already **In Progress**
 
 ## In Progress
+- [ ] **T-061** — Batch Queue + OneDrive Files On-Demand space-saving + `.txt` transcript export + $10/month API budget guard _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
+- [ ] **T-027** — Extracted WAV chunks are written to a timestamped dir under the system temp dir and never removed — every run leaks the whole audio track. Clean up after generation, or purge old `srt-editor/*` dirs at startup _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
 
 ## Pending
 - [ ] **T-011** — Bundle ffmpeg as Tauri sidecar binary so users don't need system ffmpeg

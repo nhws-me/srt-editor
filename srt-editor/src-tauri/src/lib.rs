@@ -1,5 +1,6 @@
 pub mod acp;
 pub mod audio;
+pub mod batch;
 mod db;
 pub mod export;
 mod files;
@@ -17,6 +18,7 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             app.manage(db::init(&handle)?);
+            audio::purge_old_temp_chunks();
             // Give Windows a real menu bar (File/Edit/View/Window/Help with the
             // standard copy/paste/undo items). macOS already shows a default
             // app menu; Windows shows none unless one is set explicitly.
@@ -26,10 +28,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             audio::check_ffmpeg,
             audio::extract_audio_chunks,
+            audio::cleanup_chunk_dir,
             audio::waveform_peaks,
+            batch::scan_media_folder,
+            batch::onedrive_free_space,
+            batch::is_cloud_only,
             export::export_captioned_video,
             export::font_metric_ratios,
             gemini::transcribe_chunk,
+            gemini::transcribe_chunk_with_usage,
             acp::acp_detect_agents,
             acp::acp_ping_agent,
             acp::acp_transcribe_chunk,
@@ -46,7 +53,10 @@ pub fn run() {
             db::project_load,
             db::project_delete,
             db::settings_get,
-            db::settings_set
+            db::settings_set,
+            db::usage_get_month,
+            db::usage_add,
+            db::usage_reset_month
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

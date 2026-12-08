@@ -28,7 +28,7 @@ $ffmpegOut  = Join-Path $binDir "ffmpeg-$triple.exe"
 $ffprobeOut = Join-Path $binDir "ffprobe-$triple.exe"
 
 if ((Test-Path $ffmpegOut) -and (Test-Path $ffprobeOut)) {
-  Write-Host "ffmpeg + ffprobe already present for $triple — skipping download."
+  Write-Host "ffmpeg + ffprobe already present for $triple -- skipping download."
   exit 0
 }
 

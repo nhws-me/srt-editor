@@ -27,6 +27,14 @@ import {
   DEFAULT_TRANSCRIPTION,
   type TranscriptionSettings,
 } from "../lib/transcribe/types";
+import {
+  DEFAULT_BUDGET,
+  type BudgetSettings,
+} from "../lib/budget/usage";
+import {
+  DEFAULT_BATCH_OPTIONS,
+  type BatchOptions,
+} from "../lib/batch/queue";
 import type { ModelProfile } from "../lib/profiles";
 import {
   DEFAULT_CAPTION_LAYERS,
@@ -82,6 +90,10 @@ export interface Settings {
   profiles: ModelProfile[];
   /** Stacked caption lines burned in by the Caption Studio. */
   captionLayers: CaptionLayer[];
+  /** Monthly API budget cap and token pricing. */
+  budget: BudgetSettings;
+  /** Default options for the Batch Queue dialog. */
+  batchOptions: BatchOptions;
 }
 
 const SETTINGS_KEY = "srt-editor.settings";
@@ -101,6 +113,8 @@ export const DEFAULT_SETTINGS: Settings = {
   translation: DEFAULT_TRANSLATION,
   profiles: [],
   captionLayers: DEFAULT_CAPTION_LAYERS,
+  budget: DEFAULT_BUDGET,
+  batchOptions: DEFAULT_BATCH_OPTIONS,
 };
 
 /** First run follows the OS language when the app is available in it. */
@@ -145,6 +159,15 @@ export function mergeSettings(
     transcription: { ...base.transcription, ...(current.transcription ?? {}) },
     translation: { ...base.translation, ...(current.translation ?? {}) },
     captionLayers: migrateCaptionLayers(current, base),
+    budget: {
+      ...base.budget,
+      ...(current.budget ?? {}),
+      pricing: {
+        ...base.budget.pricing,
+        ...(current.budget?.pricing ?? {}),
+      },
+    },
+    batchOptions: { ...base.batchOptions, ...(current.batchOptions ?? {}) },
   };
   // A stored snapshot could carry anything; the attribute ends up on <html>.
   if (!isThemeMode(merged.theme)) merged.theme = base.theme;
