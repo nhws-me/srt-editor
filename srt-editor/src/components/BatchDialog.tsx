@@ -392,7 +392,7 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="batch-options">
-          <label className="checkbox">
+          <label className="check">
             <input
               type="checkbox"
               checked={opts.recursive}
@@ -401,7 +401,7 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
             />
             <span>{t("batch.recursive")}</span>
           </label>
-          <label className="checkbox">
+          <label className="check">
             <input
               type="checkbox"
               checked={opts.skipExistingSrt}
@@ -412,7 +412,7 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
             />
             <span>{t("batch.skipExisting")}</span>
           </label>
-          <label className="checkbox">
+          <label className="check">
             <input
               type="checkbox"
               checked={opts.exportTxt}
@@ -421,7 +421,7 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
             />
             <span>{t("batch.exportTxt")}</span>
           </label>
-          <label className="checkbox">
+          <label className="check">
             <input
               type="checkbox"
               checked={opts.freeOneDriveSpace}
