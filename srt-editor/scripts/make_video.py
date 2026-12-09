@@ -1018,12 +1018,12 @@ def apply_karaoke_sweep(sprite: Image.Image, sweep_pct: float, wave: bool = True
         # smoothly tapering down during the last 22% of the cue so it settles gently.
         taper = 1.0 if sweep_pct <= 0.78 else max(0.0, (1.0 - sweep_pct) / 0.22)
         taper = taper * taper * (3.0 - 2.0 * taper)
-        wave_env = np.exp(-((pos - sweep_pct) / 0.22) ** 2) * taper
+        wave_env = np.exp(-((pos - sweep_pct) / 0.085) ** 2) * taper
         # Boost alpha slightly at wavefront (up to 1.28x, clipped to 255)
         mul = mul * (1.0 + 0.28 * wave_env)
         arr[..., 3] = np.clip(arr[..., 3] * mul[None, :], 0.0, 255.0)
-        # Shift each column up by round(wave_env * 3px)
-        shifts = np.round(wave_env * 3.0).astype(np.int32)
+        # Shift each column up by round(wave_env * 5px)
+        shifts = np.round(wave_env * 5.0).astype(np.int32)
         for s_val in np.unique(shifts):
             if s_val <= 0:
                 continue
@@ -1073,10 +1073,10 @@ def composite_lyrics_gpu(
                 )
                 taper = 1.0 if sweep_pct <= 0.78 else max(0.0, (1.0 - sweep_pct) / 0.22)
                 taper = taper * taper * (3.0 - 2.0 * taper)
-                wave_env = torch.exp(-((pos - sweep_pct) / 0.22) ** 2) * taper
+                wave_env = torch.exp(-((pos - sweep_pct) / 0.085) ** 2) * taper
                 mul = mul * (1.0 + 0.28 * wave_env)
                 alp = (alp * mul.view(1, -1, 1)).clamp(0.0, 1.0)
-                shifts = torch.round(wave_env * 3.0).to(torch.int32)
+                shifts = torch.round(wave_env * 5.0).to(torch.int32)
                 max_s = int(shifts.max().item())
                 if max_s > 0:
                     rgb = rgb.clone()
@@ -1164,10 +1164,10 @@ def composite_lyrics_arr(
                 )
                 taper = 1.0 if sweep_pct <= 0.78 else max(0.0, (1.0 - sweep_pct) / 0.22)
                 taper = taper * taper * (3.0 - 2.0 * taper)
-                wave_env = np.exp(-((pos - sweep_pct) / 0.22) ** 2) * taper
+                wave_env = np.exp(-((pos - sweep_pct) / 0.085) ** 2) * taper
                 mul = mul * (1.0 + 0.28 * wave_env)
                 alp = np.clip(alp * mul[None, :, None], 0.0, 1.0)
-                shifts = np.round(wave_env * 3.0).astype(np.int32)
+                shifts = np.round(wave_env * 5.0).astype(np.int32)
                 if shifts.max() > 0:
                     rgb = rgb.copy()
                     for s_val in np.unique(shifts):
