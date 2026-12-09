@@ -11,6 +11,8 @@ Rules for all agents:
 - [ ] **T-027** — Extracted WAV chunks are written to a timestamped dir under the system temp dir and never removed — every run leaks the whole audio track. Clean up after generation, or purge old `srt-editor/*` dirs at startup _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
 
 ## Pending
+- [ ] **T-062** — Auto-resolve token pricing from selected model & provider (using verified rates + `thoughtsTokenCount`) and update the budget/pricing UI so users don't have to enter rates manually
+- [ ] **T-063** — Forced Alignment: import existing `.txt` transcript + audio/video to align timestamps and generate `.srt` locally (via `faster-whisper` GPU or Whisper endpoint, 0 API tokens)
 - [ ] **T-011** — Bundle ffmpeg as Tauri sidecar binary so users don't need system ffmpeg
 - [ ] **T-015** — Parallel chunk transcription with concurrency limit + retry on 429
 - [ ] **T-018** — Thinking-level / temperature controls in Settings, passed through to `generationConfig`
