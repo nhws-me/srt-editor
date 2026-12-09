@@ -85,6 +85,7 @@ def draw_lines_rgba(
     font_path: str,
     pixel_size: int,
     rgba: Tuple[int, int, int, int],
+    center_x: Optional[int] = None,
 ) -> Image.Image:
     """Render lines with native Windows DirectWrite/HarfBuzz shaping via PyQt6 when available."""
     qf = make_qt_font(font_path, pixel_size)
@@ -100,7 +101,8 @@ def draw_lines_rgba(
         ascent = fm.ascent()
         ty = y_start
         for ln in lines:
-            painter.drawText(x, ty + ascent, ln)
+            lx = int(round(center_x - fm.horizontalAdvance(ln) / 2.0)) if center_x is not None else x
+            painter.drawText(lx, ty + ascent, ln)
             ty += line_step
         painter.end()
         ptr = qimg.bits()
@@ -112,7 +114,8 @@ def draw_lines_rgba(
     draw = ImageDraw.Draw(img)
     ty = y_start
     for ln in lines:
-        draw.text((x, ty), ln, font=pil_font, fill=rgba)
+        lx = int(round(center_x - pil_font.getlength(ln) / 2.0)) if center_x is not None else x
+        draw.text((lx, ty), ln, font=pil_font, fill=rgba)
         ty += line_step
     return img
 
@@ -687,9 +690,32 @@ class AnimatedBackdrop:
             # Build static RGBA overlay containing rounded photo card + title + speaker
             overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             text_overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-            draw = ImageDraw.Draw(text_overlay)
-            t_font = ImageFont.truetype(font_path, 34 if mode == "long" else 30)
-            s_font = ImageFont.truetype(font_path, 24 if mode == "long" else 22)
+            t_px = 34 if mode == "long" else 30
+            s_px = 24 if mode == "long" else 22
+            t_font = ImageFont.truetype(font_path, t_px)
+            s_font = ImageFont.truetype(font_path, s_px)
+            t_qfont = make_qt_font(font_path, t_px)
+            s_qfont = make_qt_font(font_path, s_px)
+            t_step = 44 if mode == "long" else 40
+            s_step = 34 if mode == "long" else 30
+
+            def _render_meta_text(tx: int, ty: int, max_w: int, center: Optional[int] = None) -> None:
+                cur_y = ty
+                if title:
+                    t_lines = wrap_text(title, t_font, max_w, qfont=t_qfont)
+                    t_img = draw_lines_rgba(
+                        width, height, t_lines, tx, cur_y, t_step,
+                        font_path, t_px, (255, 255, 255, 245), center_x=center,
+                    )
+                    text_overlay.alpha_composite(t_img)
+                    cur_y += len(t_lines) * t_step + 4
+                if speaker:
+                    s_lines = wrap_text(speaker, s_font, max_w, qfont=s_qfont)
+                    s_img = draw_lines_rgba(
+                        width, height, s_lines, tx, cur_y, s_step,
+                        font_path, s_px, (255, 255, 255, 175), center_x=center,
+                    )
+                    text_overlay.alpha_composite(s_img)
 
             if layout in ("card-left", "card-right"):
                 card_size = int(height * 0.52)
@@ -699,17 +725,12 @@ class AnimatedBackdrop:
                 cy = int(height * 0.42 - card_size / 2)
                 overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
 
-                # Centered title & speaker under card
+                # Centered title & speaker under card (word-wrapped within left/right column)
                 center_x = cx + card_size // 2
                 ty = cy + card_size + 26
                 self.text_anchor = (center_x, ty)
-                if title:
-                    tw = t_font.getlength(title)
-                    draw.text((center_x - tw / 2, ty), title, font=t_font, fill=(255, 255, 255, 240))
-                    ty += 46
-                if speaker:
-                    sw = s_font.getlength(speaker)
-                    draw.text((center_x - sw / 2, ty), speaker, font=s_font, fill=(255, 255, 255, 165))
+                max_w = int(width * 0.38)
+                _render_meta_text(center_x - max_w // 2, ty, max_w, center=center_x)
             elif layout == "mini-top":
                 card_size = 132
                 card_img = make_rounded_card(photo_path, card_size, radius=16)
@@ -717,13 +738,9 @@ class AnimatedBackdrop:
                 cx, cy = 54, 48
                 overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
                 tx = cx + card_size + 28
-                ty = cy + 28
+                ty = cy + 16
                 self.text_anchor = (tx, ty)
-                if title:
-                    draw.text((tx, ty), title, font=t_font, fill=(255, 255, 255, 245))
-                    ty += 44
-                if speaker:
-                    draw.text((tx, ty), speaker, font=s_font, fill=(255, 255, 255, 175))
+                _render_meta_text(tx, ty, max(200, width - tx - 48))
             elif layout == "card-top":
                 card_size = 420
                 card_img = make_rounded_card(photo_path, card_size, radius=22)
@@ -731,13 +748,13 @@ class AnimatedBackdrop:
                 cx, cy = 54, 48
                 overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
                 tx = cx + card_size + 36
-                ty = cy + card_size - 96
+                max_w = max(200, width - tx - 48)
+                t_lines = wrap_text(title, t_font, max_w, qfont=t_qfont) if title else []
+                s_lines = wrap_text(speaker, s_font, max_w, qfont=s_qfont) if speaker else []
+                total_h = len(t_lines) * t_step + (4 + len(s_lines) * s_step if s_lines else 0)
+                ty = max(cy + 12, cy + card_size - total_h - 12)
                 self.text_anchor = (tx, ty)
-                if title:
-                    draw.text((tx, ty), title, font=t_font, fill=(255, 255, 255, 245))
-                    ty += 44
-                if speaker:
-                    draw.text((tx, ty), speaker, font=s_font, fill=(255, 255, 255, 175))
+                _render_meta_text(tx, ty, max_w)
 
             if layout != "none":
                 overlay.alpha_composite(text_overlay)
