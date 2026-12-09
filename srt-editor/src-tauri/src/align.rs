@@ -110,6 +110,15 @@ pub async fn check_faster_whisper(python_path: String) -> Result<WhisperCheckRes
 import json, os, sys
 if sys.platform == "win32":
     for sp in sys.path:
+        for rel in ("torch/lib",):
+            tp = os.path.join(sp, rel)
+            if os.path.isdir(tp):
+                try:
+                    os.add_dll_directory(tp)
+                except Exception:
+                    pass
+                if tp not in os.environ.get("PATH", ""):
+                    os.environ["PATH"] = tp + os.pathsep + os.environ.get("PATH", "")
         nd = os.path.join(sp, "nvidia")
         if os.path.isdir(nd):
             for root, dirs, _ in os.walk(nd):
@@ -207,6 +216,14 @@ pub async fn align_whisper_local(
 import json, os, sys
 if sys.platform == "win32":
     for sp in sys.path:
+        tp = os.path.join(sp, "torch", "lib")
+        if os.path.isdir(tp):
+            try:
+                os.add_dll_directory(tp)
+            except Exception:
+                pass
+            if tp not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = tp + os.pathsep + os.environ.get("PATH", "")
         nd = os.path.join(sp, "nvidia")
         if os.path.isdir(nd):
             for root, dirs, _ in os.walk(nd):
