@@ -27,7 +27,15 @@ import {
   type UnmatchedTxt,
 } from "../lib/align/batch";
 
-export function BatchAlignDialog({ onClose }: { onClose: () => void }) {
+export function BatchAlignDialog({
+  open,
+  onOpen,
+  onClose,
+}: {
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
   const settings = useAppStore((s) => s.settings);
   const appendLog = useAppStore((s) => s.appendLog);
   const t = useT();
@@ -167,12 +175,39 @@ export function BatchAlignDialog({ onClose }: { onClose: () => void }) {
 
   const summary = summarizeBatchAlign(items);
 
+  if (!open && !running) {
+    return null;
+  }
+
+  if (!open && running) {
+    return (
+      <div className="bg-progress-pill">
+        <Loader2 size={14} className="spin" />
+        <span>
+          กำลังจัดเวลาทั้งโฟลเดอร์ ({summary.done}/{summary.selected || summary.total})
+        </span>
+        <button type="button" onClick={onOpen}>
+          เปิดดู
+        </button>
+        <button
+          type="button"
+          className="danger"
+          disabled={stopping}
+          onClick={() => {
+            stopRef.current = true;
+            setStopping(true);
+          }}
+        >
+          {stopping ? t("toolbar.stopping") : t("toolbar.stop")}
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       className="modal-backdrop"
-      onClick={() => {
-        if (!running) onClose();
-      }}
+      onClick={onClose}
     >
       <div
         className="modal modal-wide align-modal batch-align-modal"
@@ -185,7 +220,6 @@ export function BatchAlignDialog({ onClose }: { onClose: () => void }) {
           <button
             className="icon-only"
             onClick={onClose}
-            disabled={running}
             aria-label={t("align.close")}
           >
             <X size={14} />
@@ -321,8 +355,8 @@ export function BatchAlignDialog({ onClose }: { onClose: () => void }) {
         </div>
 
         <footer className="modal-actions">
-          <button onClick={onClose} disabled={running}>
-            {t("align.close")}
+          <button onClick={onClose}>
+            {running ? "ซ่อนไว้เบื้องหลัง" : t("align.close")}
           </button>
           {running ? (
             <button

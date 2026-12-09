@@ -410,6 +410,7 @@ export const en = {
   "ambient.theme": "Color theme",
   "ambient.titleField": "Episode title (optional)",
   "ambient.speakerField": "Speaker name (optional)",
+  "ambient.introCard": "Show large centered intro title card (morphs into content at 2nd cue)",
   "ambient.check": "Check Pillow & NumPy",
   "ambient.render": "Choose Folder & Render MP4",
   "ambient.rendering": "Rendering video…",

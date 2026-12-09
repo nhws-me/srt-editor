@@ -40,6 +40,7 @@ import {
   type AlignmentSettings,
 } from "../lib/align/types";
 import {
+  ALL_THEME_IDS,
   DEFAULT_LONG_STYLE,
   DEFAULT_SHORT_STYLE,
   type AmbientFontId,
@@ -246,14 +247,21 @@ interface AppState {
   videoAudioPath: string;
   videoSrtPath: string;
   videoPhotoPath: string;
+  videoPhotoPaths: string[];
   videoUse16x9: boolean;
   videoUse1x1: boolean;
+  videoUse9x16: boolean;
   videoLayouts16x9: string[];
   videoLayouts1x1: string[];
+  videoLayouts9x16: string[];
   videoThemes16x9: string[];
   videoThemes1x1: string[];
+  videoThemes9x16: string[];
   videoStyle16x9: AmbientStyleConfig;
   videoStyle1x1: AmbientStyleConfig;
+  videoStyle9x16: AmbientStyleConfig;
+  videoIntroCard: boolean;
+  videoIntroCue: 1 | 2 | 3;
   videoFont: AmbientFontId;
   videoCycleSecs: number;
   videoEncoder: "auto" | "nvenc" | "cpu";
@@ -273,6 +281,7 @@ interface AppState {
   translating: boolean;
   translateProgress: { done: number; total: number } | null;
   workspaceTab: WorkspaceTab;
+  showBatchAlign: boolean;
   /** Caption layer being edited / highlighted in the studio, by id. */
   captionSelectedLayer: string | null;
   exporting: boolean;
@@ -304,14 +313,21 @@ interface AppState {
         | "videoAudioPath"
         | "videoSrtPath"
         | "videoPhotoPath"
+        | "videoPhotoPaths"
         | "videoUse16x9"
         | "videoUse1x1"
+        | "videoUse9x16"
         | "videoLayouts16x9"
         | "videoLayouts1x1"
+        | "videoLayouts9x16"
         | "videoThemes16x9"
         | "videoThemes1x1"
+        | "videoThemes9x16"
         | "videoStyle16x9"
         | "videoStyle1x1"
+        | "videoStyle9x16"
+        | "videoIntroCard"
+        | "videoIntroCue"
         | "videoFont"
         | "videoCycleSecs"
         | "videoEncoder"
@@ -334,6 +350,7 @@ interface AppState {
   setTranslating: (v: boolean) => void;
   setTranslateProgress: (p: { done: number; total: number } | null) => void;
   setWorkspaceTab: (tab: WorkspaceTab) => void;
+  setShowBatchAlign: (open: boolean) => void;
   setExporting: (v: boolean) => void;
   setExportProgress: (p: { done: number; total: number } | null) => void;
   updateCaptionLayer: (id: string, patch: Partial<CaptionLayer>) => void;
@@ -415,14 +432,21 @@ export const useAppStore = create<AppState>((set) => ({
   videoAudioPath: "",
   videoSrtPath: "",
   videoPhotoPath: "",
+  videoPhotoPaths: [],
   videoUse16x9: true,
   videoUse1x1: false,
-  videoLayouts16x9: ["blend"],
-  videoLayouts1x1: ["blend"],
-  videoThemes16x9: ["auto"],
-  videoThemes1x1: ["auto"],
+  videoUse9x16: false,
+  videoLayouts16x9: ["blend", "card-left", "card-right"],
+  videoLayouts1x1: ["blend", "card-top", "mini-top"],
+  videoLayouts9x16: ["blend", "card-top", "mini-top"],
+  videoThemes16x9: [...ALL_THEME_IDS],
+  videoThemes1x1: [...ALL_THEME_IDS],
+  videoThemes9x16: [...ALL_THEME_IDS],
   videoStyle16x9: DEFAULT_LONG_STYLE,
   videoStyle1x1: DEFAULT_SHORT_STYLE,
+  videoStyle9x16: DEFAULT_SHORT_STYLE,
+  videoIntroCard: true,
+  videoIntroCue: 2,
   videoFont: "sarabun",
   videoCycleSecs: 45,
   videoEncoder: "auto",
@@ -442,6 +466,7 @@ export const useAppStore = create<AppState>((set) => ({
   translating: false,
   translateProgress: null,
   workspaceTab: "blocks",
+  showBatchAlign: false,
   captionSelectedLayer: null,
   exporting: false,
   exportProgress: null,
@@ -484,6 +509,7 @@ export const useAppStore = create<AppState>((set) => ({
     set(translating ? { translating, translateStopRequested: false } : { translating }),
   setTranslateProgress: (translateProgress) => set({ translateProgress }),
   setWorkspaceTab: (workspaceTab) => set({ workspaceTab }),
+  setShowBatchAlign: (showBatchAlign) => set({ showBatchAlign }),
   setExporting: (exporting) => set({ exporting }),
   setExportProgress: (exportProgress) => set({ exportProgress }),
   updateCaptionLayer: (id, patch) =>
@@ -658,6 +684,7 @@ export const useAppStore = create<AppState>((set) => ({
       translateProgress: null,
       exportProgress: null,
       workspaceTab: "blocks",
+  showBatchAlign: false,
       projectId: null,
       projectName: "Untitled project",
     }),

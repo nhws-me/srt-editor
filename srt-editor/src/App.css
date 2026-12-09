@@ -1055,6 +1055,13 @@ button.cap-template.current {
   gap: 12px;
 }
 
+.modal > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .modal h2 {
   margin: 0;
   font-size: 16px;
@@ -1109,6 +1116,13 @@ button.cap-template.current {
 }
 
 /* Projects dialog */
+.modal > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .modal h2 {
   display: flex;
   align-items: center;
@@ -2142,6 +2156,70 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.ambient-checks-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.ambient-popover-panel {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.video-photo-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.video-photo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--bg-raised);
+}
+
+.video-photo-chip.is-first {
+  border-color: var(--accent);
+}
+
+.video-photo-chip button {
+  padding: 1px 6px;
+  font-size: 10px;
+  min-height: 0;
+}
+
+.bg-progress-pill {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--bg-raised);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
 }
 
 .ambient-theme-grid {

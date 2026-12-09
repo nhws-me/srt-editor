@@ -18,6 +18,7 @@ import { BlockList } from "./components/BlockList";
 import { AlignPanel } from "./components/AlignPanel";
 import { AudioClipsTab } from "./components/AudioClipsTab";
 import { VideoTab } from "./components/VideoTab";
+import { BatchAlignDialog } from "./components/BatchAlignDialog";
 import { FindReplaceBar } from "./components/FindReplaceBar";
 import { TimingDialog } from "./components/TimingDialog";
 import { Splitter } from "./components/Splitter";
@@ -39,6 +40,8 @@ function App() {
   const mediaUrl = useAppStore((s) => s.mediaUrl);
   const workspaceTab = useAppStore((s) => s.workspaceTab);
   const setWorkspaceTab = useAppStore((s) => s.setWorkspaceTab);
+  const showBatchAlign = useAppStore((s) => s.showBatchAlign);
+  const setShowBatchAlign = useAppStore((s) => s.setShowBatchAlign);
   const hasBlocks = useAppStore((s) => s.blocks.length > 0);
   // The label of the step either button would apply, so it can say what it undoes.
   const undoLabel = useAppStore(
@@ -169,7 +172,7 @@ function App() {
       }
     >
       <Toolbar />
-      <PlayerPane />
+      {workspaceTab !== "video" && <PlayerPane />}
       {layout === "top" && mediaUrl && (
         <Splitter
           className="splitter-player"
@@ -285,6 +288,11 @@ function App() {
             <VideoTab />
           )}
         </div>
+        <BatchAlignDialog
+          open={showBatchAlign}
+          onOpen={() => setShowBatchAlign(true)}
+          onClose={() => setShowBatchAlign(false)}
+        />
         {showProcessPanel && (
           <>
             <Splitter

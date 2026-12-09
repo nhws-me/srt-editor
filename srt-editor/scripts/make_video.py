@@ -571,7 +571,7 @@ def theme_at_time(theme: dict, t: float, cycle_secs: float) -> Tuple[np.ndarray,
 # ---------------------------------------------------------------------------
 
 def make_rounded_card(photo_path: Path, size: int, radius: int = 24) -> Image.Image:
-    """Crop/resize photo to a square rounded-corner card with subtle drop shadow."""
+    """Crop/resize photo to a square rounded-corner card, preserving PNG alpha if present."""
     img = Image.open(photo_path).convert("RGBA")
     w, h = img.size
     side = min(w, h)
@@ -579,16 +579,30 @@ def make_rounded_card(photo_path: Path, size: int, radius: int = 24) -> Image.Im
     top = (h - side) // 4 if h > w else (h - side) // 2  # favor portrait face
     img = img.crop((left, top, left + side, top + side)).resize((size, size), Image.Resampling.LANCZOS)
 
+    orig_alpha = img.getchannel("A")
+    has_transparency = orig_alpha.getextrema()[0] < 250
+
     mask = Image.new("L", (size, size), 0)
     mdraw = ImageDraw.Draw(mask)
     mdraw.rounded_rectangle((0, 0, size, size), radius=radius, fill=255)
-    img.putalpha(mask)
+    # Combine original PNG alpha with rounded-corner mask so transparent PNGs stay transparent
+    combined_alpha = Image.fromarray(
+        ((np.asarray(orig_alpha, dtype=np.float32) * np.asarray(mask, dtype=np.float32)) / 255.0).astype(np.uint8),
+        mode="L",
+    )
+    img.putalpha(combined_alpha)
 
-    # Subtle drop shadow
+    # Subtle drop shadow: follow PNG silhouette when transparent, rounded rect when opaque
     pad = 24
     shadow = Image.new("RGBA", (size + pad * 2, size + pad * 2), (0, 0, 0, 0))
-    sdraw = ImageDraw.Draw(shadow)
-    sdraw.rounded_rectangle((pad, pad + 6, pad + size, pad + 6 + size), radius=radius, fill=(0, 0, 0, 110))
+    if has_transparency:
+        sil_alpha = combined_alpha.point(lambda a: int(a * 0.42))
+        sil = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        sil.putalpha(sil_alpha)
+        shadow.alpha_composite(sil, dest=(pad, pad + 6))
+    else:
+        sdraw = ImageDraw.Draw(shadow)
+        sdraw.rounded_rectangle((pad, pad + 6, pad + size, pad + 6 + size), radius=radius, fill=(0, 0, 0, 110))
     shadow = shadow.filter(ImageFilter.GaussianBlur(radius=14))
     shadow.alpha_composite(img, dest=(pad, pad))
     return shadow
@@ -644,8 +658,9 @@ class AnimatedBackdrop:
         self.card_pos: Tuple[int, int] = (0, 0)
 
         if layout == "blend":
-            portrait = Image.open(photo_path).convert("RGB")
-            portrait = ImageEnhance.Contrast(portrait).enhance(1.10)
+            portrait_rgba = Image.open(photo_path).convert("RGBA")
+            portrait = ImageEnhance.Contrast(portrait_rgba.convert("RGB")).enhance(1.10)
+            portrait_a = portrait_rgba.getchannel("A")
             if mode == "long":
                 target_h = int(height * 0.94)
                 scale = target_h / portrait.height
@@ -658,6 +673,18 @@ class AnimatedBackdrop:
                 self.px = int(width * 0.24 - target_w / 2)
                 self.py = int(height * 0.50 - target_h / 2)
                 opacity = portrait_opacity if portrait_opacity is not None else 0.85
+            elif mode == "vertical":
+                target_h = int(height * 0.42)
+                scale = target_h / portrait.height
+                target_w = int(portrait.width * scale)
+                max_w = int(width * 0.90)
+                if target_w > max_w:
+                    scale = max_w / portrait.width
+                    target_w = max_w
+                    target_h = int(portrait.height * scale)
+                self.px = int(width * 0.50 - target_w / 2)
+                self.py = int(height * 0.03)
+                opacity = portrait_opacity if portrait_opacity is not None else 0.82
             else:
                 target_h = int(height * 0.56)
                 scale = target_h / portrait.height
@@ -672,6 +699,7 @@ class AnimatedBackdrop:
                 opacity = portrait_opacity if portrait_opacity is not None else 0.82
 
             portrait = portrait.resize((target_w, target_h), Image.Resampling.LANCZOS)
+            portrait_a = portrait_a.resize((target_w, target_h), Image.Resampling.LANCZOS)
             self.pw, self.ph = target_w, target_h
             self.photo_rect = (self.px, self.py, self.pw, self.ph)
             self.text_anchor = (self.px + self.pw // 2, self.py + self.ph // 2)
@@ -682,7 +710,8 @@ class AnimatedBackdrop:
             r = np.sqrt(nx ** 2 + ny ** 2)
             t_edge = np.clip((0.96 - r) / 0.82, 0.0, 1.0)
             alpha = (t_edge * t_edge * (3.0 - 2.0 * t_edge)) ** 1.5
-            self.p_alpha = (alpha * opacity)[..., None].astype(np.float32)
+            png_a = np.asarray(portrait_a, dtype=np.float32) / 255.0
+            self.p_alpha = (alpha * png_a * opacity)[..., None].astype(np.float32)
 
             p_arr = np.asarray(portrait, dtype=np.float32)
             self.p_luma = (0.299 * p_arr[..., 0] + 0.587 * p_arr[..., 1] + 0.114 * p_arr[..., 2])[..., None]
@@ -691,13 +720,13 @@ class AnimatedBackdrop:
             overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             text_overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             t_px = 34 if mode == "long" else 30
-            s_px = 24 if mode == "long" else 22
+            s_px = max(18, int(round(t_px * 0.70)))
             t_font = ImageFont.truetype(font_path, t_px)
             s_font = ImageFont.truetype(font_path, s_px)
             t_qfont = make_qt_font(font_path, t_px)
             s_qfont = make_qt_font(font_path, s_px)
-            t_step = 44 if mode == "long" else 40
-            s_step = 34 if mode == "long" else 30
+            t_step = int(round(t_px * 1.38))
+            s_step = int(round(s_px * 1.38))
 
             def _render_meta_text(tx: int, ty: int, max_w: int, center: Optional[int] = None) -> None:
                 cur_y = ty
@@ -708,7 +737,7 @@ class AnimatedBackdrop:
                         font_path, t_px, (255, 255, 255, 245), center_x=center,
                     )
                     text_overlay.alpha_composite(t_img)
-                    cur_y += len(t_lines) * t_step + 4
+                    cur_y += len(t_lines) * t_step + 10
                 if speaker:
                     s_lines = wrap_text(speaker, s_font, max_w, qfont=s_qfont)
                     s_img = draw_lines_rgba(
@@ -717,7 +746,72 @@ class AnimatedBackdrop:
                     )
                     text_overlay.alpha_composite(s_img)
 
-            if layout in ("card-left", "card-right"):
+            if layout == "intro-card":
+                # Centered large card + big title below (for pre-speech intro -> morph into content)
+                if mode == "long":
+                    card_size = int(height * 0.52)
+                    cx = (width - card_size) // 2
+                    cy = int(height * 0.09)
+                    max_w = int(width * 0.90)
+                    intro_t_px = 120
+                    min_t_px = 56
+                elif mode == "vertical":
+                    card_size = int(width * 0.68)
+                    cx = (width - card_size) // 2
+                    cy = int(height * 0.16)
+                    max_w = int(width * 0.92)
+                    intro_t_px = 104
+                    min_t_px = 52
+                else:  # short (1:1)
+                    card_size = int(height * 0.52)
+                    cx = (width - card_size) // 2
+                    cy = int(height * 0.07)
+                    max_w = int(width * 0.92)
+                    intro_t_px = 96
+                    min_t_px = 48
+
+                card_img = make_rounded_card(photo_path, card_size, radius=26)
+                pad = 24
+                overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
+
+                center_x = width // 2
+                ty = cy + card_size + (44 if mode == "long" else 68 if mode == "vertical" else 48)
+                self.text_anchor = (center_x, ty)
+                avail_h = max(120, height - ty - 36)
+
+                chosen_px = intro_t_px
+                if title:
+                    chosen_lines: List[str] = [title]
+                    while chosen_px >= min_t_px:
+                        it_font = ImageFont.truetype(font_path, chosen_px)
+                        it_qfont = make_qt_font(font_path, chosen_px)
+                        lines = wrap_text(title, it_font, max_w, qfont=it_qfont)
+                        # Thai below-base vowels (ุ, ู) + above tone marks need ~1.38x line height
+                        step = int(round(chosen_px * 1.38))
+                        if len(lines) * step <= avail_h and len(lines) <= 3:
+                            chosen_lines = lines
+                            break
+                        chosen_px -= 6
+                    step = int(round(chosen_px * 1.38))
+                    t_img = draw_lines_rgba(
+                        width, height, chosen_lines, (width - max_w) // 2, ty, step,
+                        font_path, chosen_px, (255, 255, 255, 250), center_x=center_x,
+                    )
+                    text_overlay.alpha_composite(t_img)
+                    ty += len(chosen_lines) * step + 32
+
+                intro_s_px = max(20, int(round(chosen_px * 0.70)))
+                intro_s_step = int(round(intro_s_px * 1.38))
+                if speaker and ty + intro_s_step < height - 16:
+                    is_font = ImageFont.truetype(font_path, intro_s_px)
+                    is_qfont = make_qt_font(font_path, intro_s_px)
+                    s_lines = wrap_text(speaker, is_font, max_w, qfont=is_qfont)
+                    s_img = draw_lines_rgba(
+                        width, height, s_lines, (width - max_w) // 2, ty, intro_s_step,
+                        font_path, intro_s_px, (255, 255, 255, 185), center_x=center_x,
+                    )
+                    text_overlay.alpha_composite(s_img)
+            elif layout in ("card-left", "card-right"):
                 card_size = int(height * 0.52)
                 card_img = make_rounded_card(photo_path, card_size, radius=22)
                 pad = 24
@@ -742,19 +836,32 @@ class AnimatedBackdrop:
                 self.text_anchor = (tx, ty)
                 _render_meta_text(tx, ty, max(200, width - tx - 48))
             elif layout == "card-top":
-                card_size = 420
-                card_img = make_rounded_card(photo_path, card_size, radius=22)
-                pad = 24
-                cx, cy = 54, 48
-                overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
-                tx = cx + card_size + 36
-                max_w = max(200, width - tx - 48)
-                t_lines = wrap_text(title, t_font, max_w, qfont=t_qfont) if title else []
-                s_lines = wrap_text(speaker, s_font, max_w, qfont=s_qfont) if speaker else []
-                total_h = len(t_lines) * t_step + (4 + len(s_lines) * s_step if s_lines else 0)
-                ty = max(cy + 12, cy + card_size - total_h - 12)
-                self.text_anchor = (tx, ty)
-                _render_meta_text(tx, ty, max_w)
+                if mode == "vertical":
+                    card_size = 520
+                    card_img = make_rounded_card(photo_path, card_size, radius=24)
+                    pad = 24
+                    cx = (width - card_size) // 2
+                    cy = int(height * 0.05)
+                    overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
+                    center_x = width // 2
+                    ty = cy + card_size + 24
+                    self.text_anchor = (center_x, ty)
+                    max_w = int(width * 0.88)
+                    _render_meta_text(center_x - max_w // 2, ty, max_w, center=center_x)
+                else:
+                    card_size = 420
+                    card_img = make_rounded_card(photo_path, card_size, radius=22)
+                    pad = 24
+                    cx, cy = 54, 48
+                    overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
+                    tx = cx + card_size + 36
+                    max_w = max(200, width - tx - 48)
+                    t_lines = wrap_text(title, t_font, max_w, qfont=t_qfont) if title else []
+                    s_lines = wrap_text(speaker, s_font, max_w, qfont=s_qfont) if speaker else []
+                    total_h = len(t_lines) * t_step + (4 + len(s_lines) * s_step if s_lines else 0)
+                    ty = max(cy + 12, cy + card_size - total_h - 12)
+                    self.text_anchor = (tx, ty)
+                    _render_meta_text(tx, ty, max_w)
 
             if layout != "none":
                 overlay.alpha_composite(text_overlay)
@@ -1406,6 +1513,21 @@ def layout_geometry(mode: str, eff_layout: str) -> Tuple[int, int, int, int, int
             pane_x, pane_y = int(width * 0.45), int(height * 0.05)
             pane_w, pane_h = int(width * 0.52), int(height * 0.90)
         return width, height, pane_x, pane_y, pane_w, pane_h, 0.42
+    elif mode == "vertical":
+        width, height = 1080, 1920
+        if eff_layout == "mini-top":
+            pane_x, pane_y = int(width * 0.05), int(height * 0.16)
+            pane_w, pane_h = int(width * 0.90), int(height * 0.78)
+            focus_y = 0.24
+        elif eff_layout == "card-top":
+            pane_x, pane_y = int(width * 0.05), int(height * 0.36)
+            pane_w, pane_h = int(width * 0.90), int(height * 0.58)
+            focus_y = 0.26
+        else:  # blend
+            pane_x, pane_y = int(width * 0.05), int(height * 0.34)
+            pane_w, pane_h = int(width * 0.90), int(height * 0.60)
+            focus_y = 0.28
+        return width, height, pane_x, pane_y, pane_w, pane_h, focus_y
     else:
         width, height = 1080, 1080
         if eff_layout == "mini-top":
@@ -1553,7 +1675,12 @@ def generate_video(
     inactive_color: str = "#605e60",
     inactive_opacity: float = 0.78,
     portrait_opacity: Optional[float] = None,
+    intro_card: bool = False,
+    intro_cue: int = 2,
+    photo_paths: Optional[List[Path]] = None,
 ):
+    photos_list = photo_paths if photo_paths else [photo_path]
+    first_photo = photos_list[0]
     parts = [p.strip() for p in layout.split(",") if p.strip()]
     if len(parts) > 1:
         layout_pool = parts
@@ -1577,18 +1704,43 @@ def generate_video(
     total_frames = int(math.ceil(duration * fps))
     print(f"[{mode}] Duration: {duration:.2f}s ({total_frames} frames @ {fps}fps), Cues: {len(cues)}, Layouts: {layout_pool}")
 
-    theme = resolve_theme(theme_name, photo_path)
-    print(f"[{mode}] Initializing animated fluid backdrop (theme={theme['label']}, font={Path(font_path).name})...")
+    theme = resolve_theme(theme_name, first_photo)
+    print(f"[{mode}] Initializing animated fluid backdrop (theme={theme['label']}, font={Path(font_path).name}, photos={len(photos_list)})...")
+    slot_count = max(len(layout_pool), len(photos_list))
     slots = []
-    for lay_name in layout_pool:
+    for idx in range(slot_count):
+        lay_name = layout_pool[idx % len(layout_pool)]
+        cur_photo = photos_list[idx % len(photos_list)]
         _, _, px, py, pw, ph, fy = layout_geometry(mode, lay_name)
         bd = AnimatedBackdrop(
-            width, height, photo_path,
+            width, height, cur_photo,
             mode=mode, theme=theme, layout=lay_name,
             title=final_title, speaker=final_speaker, font_path=font_path,
             portrait_opacity=portrait_opacity,
         )
         slots.append((lay_name, bd, px, py, pw, ph, fy))
+
+    # Optional Intro Title Card shown until target cue starts, then morphs smoothly into slots[0]
+    intro_bd: Optional[AnimatedBackdrop] = None
+    intro_end = 0.0
+    intro_trans_start = 0.0
+    cue_idx = max(0, min(2, intro_cue - 1))
+    if intro_card and len(cues) > cue_idx:
+        target_start = cues[cue_idx].start
+        if target_start > 0.4:
+            intro_end = target_start
+        elif cue_idx == 0:
+            intro_end = min(3.0, max(0.8, cues[0].end))
+    if intro_end > 0.4:
+        trans_dur = min(1.0, max(0.35, intro_end * 0.25))
+        intro_trans_start = max(0.0, intro_end - trans_dur)
+        intro_bd = AnimatedBackdrop(
+            width, height, first_photo,
+            mode=mode, theme=theme, layout="intro-card",
+            title=final_title, speaker=final_speaker, font_path=font_path,
+            portrait_opacity=portrait_opacity,
+        )
+        print(f"[{mode}] Intro card enabled (cue #{cue_idx + 1}): 0.00s -> {intro_end:.2f}s (morph starts at {intro_trans_start:.2f}s)")
 
     print(f"[{mode}] Pre-rendering {len(cues)} subtitle sprites...")
     layouts = build_cue_layouts(
@@ -1637,7 +1789,30 @@ def generate_video(
     try:
         for f_idx in range(total_frames):
             t = f_idx / fps
-            if len(slots) > 1:
+            if intro_bd is not None and t < intro_end:
+                _, bd_target, px_t, py_t, pw_t, ph_t, fy_t = slots[0]
+                if t < intro_trans_start:
+                    if use_gpu_render and intro_bd.gpu_ready:
+                        frame_t = intro_bd.render_bg_gpu(t, cycle_secs)
+                        frame_bytes = frame_t.byte().cpu().numpy().tobytes()
+                    else:
+                        frame_arr = intro_bd.render_bg_arr(t, cycle_secs)
+                        frame_bytes = frame_arr.tobytes()
+                else:
+                    trans_span = max(0.01, intro_end - intro_trans_start)
+                    alpha = (t - intro_trans_start) / trans_span
+                    alpha = alpha * alpha * (3.0 - 2.0 * alpha)
+                    bg_only_arr = intro_bd.render_bg_arr(t, cycle_secs, apply_overlay=False)
+                    morphed_bg = _render_layout_transition(bg_only_arr, intro_bd, bd_target, alpha)
+                    # Fade subtitles in during the intro->content morph
+                    sub_arr = composite_lyrics_arr(
+                        morphed_bg.copy(),
+                        layouts, t, px_t, py_t, pw_t, ph_t, fy_t,
+                        inactive_base_alpha=inactive_opacity,
+                    )
+                    blended = morphed_bg.astype(np.float32) * (1.0 - alpha) + sub_arr.astype(np.float32) * alpha
+                    frame_bytes = np.clip(blended, 0, 255).astype(np.uint8).tobytes()
+            elif len(slots) > 1:
                 slot_idx = int(t // period) % len(slots)
                 within = t - int(t // period) * period
                 lay_a, bd_a, px_a, py_a, pw_a, ph_a, fy_a = slots[slot_idx]
@@ -1711,7 +1886,7 @@ def main():
     parser.add_argument("--photo", help="Path to photo (if omitted, picks randomly from 02_luangpu_photos)")
     parser.add_argument("--srt", help="Path to .srt file (if omitted, matches audio stem in 03_srt_sub)")
     parser.add_argument("--out-dir", default=str(SCRIPT_DIR / "04_vdo_outputs"))
-    parser.add_argument("--mode", choices=["long", "short", "both"], default="both")
+    parser.add_argument("--mode", choices=["long", "short", "vertical", "both"], default="both")
     parser.add_argument(
         "--theme",
         default="auto",
@@ -1737,13 +1912,16 @@ def main():
     parser.add_argument("--encoder", choices=["auto", "nvenc", "cpu"], default="auto")
     parser.add_argument("--out-name", default="", help="Custom output filename stem (without extension)")
     parser.add_argument("--suffix", default="", help="Optional filename suffix (e.g. _v3)")
+    parser.add_argument("--intro-card", action="store_true", help="Show centered intro title card before target cue, then morph into content layout")
+    parser.add_argument("--intro-cue", type=int, default=2, choices=[1, 2, 3], help="Cue number (1, 2, or 3) to transition from intro card into content")
     args = parser.parse_args()
 
     audio_path = Path(args.audio)
     base_dir = SCRIPT_DIR
 
     if args.photo:
-        photo_path = Path(args.photo)
+        photo_paths = [Path(p.strip()) for p in args.photo.split("|") if p.strip()]
+        photo_path = photo_paths[0]
     else:
         photos = sorted(
             p for p in (base_dir / "02_luangpu_photos").iterdir()
@@ -1752,6 +1930,7 @@ def main():
         if not photos:
             raise FileNotFoundError("No photos found in 02_luangpu_photos")
         photo_path = random.choice(photos)
+        photo_paths = [photo_path]
 
     if args.srt:
         srt_path = Path(args.srt)
@@ -1766,7 +1945,7 @@ def main():
     out_stem = args.out_name.strip() or audio_path.stem
     modes = ["long", "short"] if args.mode == "both" else [args.mode]
     for m in modes:
-        aspect = "16x9" if m == "long" else "1x1"
+        aspect = {"long": "16x9", "short": "1x1", "vertical": "9x16"}[m]
         out_path = out_dir / f"{out_stem}{args.suffix}_{aspect}.mp4"
         generate_video(
             audio_path=audio_path,
@@ -1788,6 +1967,9 @@ def main():
             inactive_color=args.inactive_color,
             inactive_opacity=args.inactive_opacity,
             portrait_opacity=args.portrait_opacity,
+            intro_card=args.intro_card,
+            intro_cue=args.intro_cue,
+            photo_paths=photo_paths,
         )
 
 

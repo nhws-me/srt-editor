@@ -400,6 +400,7 @@ export const th: Dict = {
   "ambient.theme": "โทนสีพื้นหลัง",
   "ambient.titleField": "ชื่อตอน (ไม่บังคับ)",
   "ambient.speakerField": "ชื่อผู้แสดงธรรม (ไม่บังคับ)",
+  "ambient.introCard": "แสดงการ์ดชื่อเรื่องใหญ่ตรงกลางก่อนเข้าเนื้อหา (Transition เมื่อถึงประโยคที่ 2)",
   "ambient.check": "ตรวจ Pillow & NumPy",
   "ambient.render": "เลือกโฟลเดอร์ & สร้างวิดีโอ MP4",
   "ambient.rendering": "กำลังเรนเดอร์วิดีโอ…",

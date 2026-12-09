@@ -68,6 +68,12 @@ const LAYOUTS_1X1 = [
   { id: "mini-top", label: "การ์ดเล็กด้านบน (mini-top)" },
 ];
 
+const LAYOUTS_9X16 = [
+  { id: "blend", label: "ภาพขอบฟุ้งกลืนฉากหลัง (blend)" },
+  { id: "card-top", label: "การ์ดใหญ่ด้านบน (card-top)" },
+  { id: "mini-top", label: "การ์ดเล็กด้านบน (mini-top)" },
+];
+
 function toggleListItem(list: string[], id: string): string[] {
   if (list.includes(id)) {
     const next = list.filter((x) => x !== id);
@@ -100,6 +106,8 @@ function AspectConfigCard({
   disabled: boolean;
 }) {
   const t = useT();
+  const [showColors, setShowColors] = useState(false);
+  const [showTextStyle, setShowTextStyle] = useState(false);
   const isAutoTheme = selectedThemes.length === 1 && selectedThemes[0] === "auto";
   const allThemesSelected = ALL_THEME_IDS.every((id) =>
     selectedThemes.includes(id),
@@ -130,7 +138,7 @@ function AspectConfigCard({
             {t("clips.selectAll")}
           </button>
         </div>
-        <div className="ambient-checks">
+        <div className="ambient-checks-row">
           {layoutsList.map((l) => (
             <label key={l.id} className="ambient-check-item">
               <input
@@ -148,140 +156,173 @@ function AspectConfigCard({
       </div>
 
       <div className="ambient-group">
-        <div className="ambient-group-head">
-          <span className="muted">{t("ambient.pickThemes")}</span>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button
-              type="button"
-              disabled={disabled}
-              className={isAutoTheme ? "primary" : ""}
-              onClick={() => onChangeThemes(["auto"])}
-            >
-              ดูดสีจากรูป (auto)
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              className={allThemesSelected ? "primary" : ""}
-              onClick={() => onChangeThemes([...ALL_THEME_IDS])}
-            >
-              เลือกทั้ง 14 สี
-            </button>
-          </div>
+        <div className="ambient-checks-row">
+          <button
+            type="button"
+            disabled={disabled}
+            className={showColors ? "primary" : ""}
+            onClick={() => {
+              setShowColors((v) => !v);
+              setShowTextStyle(false);
+            }}
+          >
+            เลือกสี ({isAutoTheme ? "auto" : `${selectedThemes.length} สี`})
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            className={showTextStyle ? "primary" : ""}
+            onClick={() => {
+              setShowTextStyle((v) => !v);
+              setShowColors(false);
+            }}
+          >
+            สีตัวอักษร
+          </button>
         </div>
-        <div className="ambient-theme-grid">
-          {ALL_THEME_IDS.map((id) => {
-            const checked = !isAutoTheme && selectedThemes.includes(id);
-            return (
-              <label key={id} className="ambient-check-item">
-                <input
-                  type="checkbox"
-                  checked={checked}
+
+        {showColors && (
+          <div className="ambient-popover-panel">
+            <div className="ambient-group-head">
+              <span className="muted">{t("ambient.pickThemes")}</span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
                   disabled={disabled}
-                  onChange={() => {
-                    const base = isAutoTheme ? [] : selectedThemes;
-                    const next = base.includes(id)
-                      ? base.filter((x) => x !== id)
-                      : [...base, id];
-                    onChangeThemes(next.length > 0 ? next : ["auto"]);
-                  }}
-                />
-                <span
-                  className="theme-swatch"
-                  style={{ background: THEME_SWATCHES[id] }}
-                />
-                <span>{THEME_LABELS[id]}</span>
+                  className={isAutoTheme ? "primary" : ""}
+                  onClick={() => onChangeThemes(["auto"])}
+                >
+                  ดูดสีจากรูป (auto)
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  className={allThemesSelected ? "primary" : ""}
+                  onClick={() => onChangeThemes([...ALL_THEME_IDS])}
+                >
+                  เลือกทั้ง 14 สี
+                </button>
+              </div>
+            </div>
+            <div className="ambient-theme-grid">
+              {ALL_THEME_IDS.map((id) => {
+                const checked = !isAutoTheme && selectedThemes.includes(id);
+                return (
+                  <label key={id} className="ambient-check-item">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={disabled}
+                      onChange={() => {
+                        const base = isAutoTheme ? [] : selectedThemes;
+                        const next = base.includes(id)
+                          ? base.filter((x) => x !== id)
+                          : [...base, id];
+                        onChangeThemes(next.length > 0 ? next : ["auto"]);
+                      }}
+                    />
+                    <span
+                      className="theme-swatch"
+                      style={{ background: THEME_SWATCHES[id] }}
+                    />
+                    <span>{THEME_LABELS[id]}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {showTextStyle && (
+          <div className="ambient-popover-panel">
+            <div className="ambient-style-grid" style={{ borderTop: "none", paddingTop: 0 }}>
+              <label className="style-ctrl">
+                <span>{t("ambient.activeColor")}</span>
+                <div className="style-row">
+                  <input
+                    type="color"
+                    value={style.activeColor}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onChangeStyle({ ...style, activeColor: e.target.value })
+                    }
+                  />
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1}
+                    step={0.02}
+                    value={style.activeOpacity}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onChangeStyle({
+                        ...style,
+                        activeOpacity: Number(e.target.value),
+                      })
+                    }
+                  />
+                  <span className="muted">
+                    {Math.round(style.activeOpacity * 100)}%
+                  </span>
+                </div>
               </label>
-            );
-          })}
-        </div>
-      </div>
 
-      <div className="ambient-style-grid">
-        <label className="style-ctrl">
-          <span>{t("ambient.activeColor")}</span>
-          <div className="style-row">
-            <input
-              type="color"
-              value={style.activeColor}
-              disabled={disabled}
-              onChange={(e) =>
-                onChangeStyle({ ...style, activeColor: e.target.value })
-              }
-            />
-            <input
-              type="range"
-              min={0.2}
-              max={1}
-              step={0.02}
-              value={style.activeOpacity}
-              disabled={disabled}
-              onChange={(e) =>
-                onChangeStyle({
-                  ...style,
-                  activeOpacity: Number(e.target.value),
-                })
-              }
-            />
-            <span className="muted">
-              {Math.round(style.activeOpacity * 100)}%
-            </span>
-          </div>
-        </label>
+              <label className="style-ctrl">
+                <span>{t("ambient.inactiveColor")}</span>
+                <div className="style-row">
+                  <input
+                    type="color"
+                    value={style.inactiveColor}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onChangeStyle({ ...style, inactiveColor: e.target.value })
+                    }
+                  />
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={1}
+                    step={0.02}
+                    value={style.inactiveOpacity}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onChangeStyle({
+                        ...style,
+                        inactiveOpacity: Number(e.target.value),
+                      })
+                    }
+                  />
+                  <span className="muted">
+                    {Math.round(style.inactiveOpacity * 100)}%
+                  </span>
+                </div>
+              </label>
 
-        <label className="style-ctrl">
-          <span>{t("ambient.inactiveColor")}</span>
-          <div className="style-row">
-            <input
-              type="color"
-              value={style.inactiveColor}
-              disabled={disabled}
-              onChange={(e) =>
-                onChangeStyle({ ...style, inactiveColor: e.target.value })
-              }
-            />
-            <input
-              type="range"
-              min={0.15}
-              max={1}
-              step={0.02}
-              value={style.inactiveOpacity}
-              disabled={disabled}
-              onChange={(e) =>
-                onChangeStyle({
-                  ...style,
-                  inactiveOpacity: Number(e.target.value),
-                })
-              }
-            />
-            <span className="muted">
-              {Math.round(style.inactiveOpacity * 100)}%
-            </span>
+              <label className="style-ctrl">
+                <span>{t("ambient.portraitOpacity")}</span>
+                <div className="style-row">
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1}
+                    step={0.02}
+                    value={style.portraitOpacity}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onChangeStyle({
+                        ...style,
+                        portraitOpacity: Number(e.target.value),
+                      })
+                    }
+                  />
+                  <span className="muted">
+                    {Math.round(style.portraitOpacity * 100)}%
+                  </span>
+                </div>
+              </label>
+            </div>
           </div>
-        </label>
-
-        <label className="style-ctrl">
-          <span>{t("ambient.portraitOpacity")}</span>
-          <div className="style-row">
-            <input
-              type="range"
-              min={0.2}
-              max={1}
-              step={0.02}
-              value={style.portraitOpacity}
-              disabled={disabled}
-              onChange={(e) =>
-                onChangeStyle({
-                  ...style,
-                  portraitOpacity: Number(e.target.value),
-                })
-              }
-            />
-            <span className="muted">
-              {Math.round(style.portraitOpacity * 100)}%
-            </span>
-          </div>
-        </label>
+        )}
       </div>
     </div>
   );
@@ -303,14 +344,30 @@ export function VideoTab() {
   const audioPath = useAppStore((s) => s.videoAudioPath);
   const srtPath = useAppStore((s) => s.videoSrtPath);
   const photoPath = useAppStore((s) => s.videoPhotoPath);
+  const photoPaths = useAppStore((s) => s.videoPhotoPaths);
+  const effectivePhotos =
+    photoPaths.length > 0 ? photoPaths : photoPath ? [photoPath] : [];
+  const setPhotos = (paths: string[]) => {
+    const clean = Array.from(new Set(paths.filter(Boolean)));
+    setVideoField({
+      videoPhotoPaths: clean,
+      videoPhotoPath: clean[0] ?? "",
+    });
+  };
   const use16x9 = useAppStore((s) => s.videoUse16x9);
   const use1x1 = useAppStore((s) => s.videoUse1x1);
+  const use9x16 = useAppStore((s) => s.videoUse9x16);
   const layouts16x9 = useAppStore((s) => s.videoLayouts16x9);
   const layouts1x1 = useAppStore((s) => s.videoLayouts1x1);
+  const layouts9x16 = useAppStore((s) => s.videoLayouts9x16);
   const themes16x9 = useAppStore((s) => s.videoThemes16x9);
   const themes1x1 = useAppStore((s) => s.videoThemes1x1);
+  const themes9x16 = useAppStore((s) => s.videoThemes9x16);
   const style16x9 = useAppStore((s) => s.videoStyle16x9);
   const style1x1 = useAppStore((s) => s.videoStyle1x1);
+  const style9x16 = useAppStore((s) => s.videoStyle9x16);
+  const introCard = useAppStore((s) => s.videoIntroCard);
+  const introCue = useAppStore((s) => s.videoIntroCue);
   const font = useAppStore((s) => s.videoFont);
   const cycleSecs = useAppStore((s) => s.videoCycleSecs);
   const encoder = useAppStore((s) => s.videoEncoder);
@@ -363,10 +420,11 @@ export function VideoTab() {
     webview
       .onDragDropEvent((event) => {
         if (event.payload.type !== "drop") return;
+        const droppedPhotos: string[] = [];
         for (const p of event.payload.paths) {
           const ext = extensionOf(p);
           if (PHOTO_EXT.includes(ext)) {
-            setVideoField({ videoPhotoPath: p });
+            droppedPhotos.push(p);
           } else if (ext === "srt") {
             setVideoField({ videoSrtPath: p });
           } else if (AUDIO_EXT.includes(ext) || VIDEO_EXT.includes(ext)) {
@@ -377,6 +435,9 @@ export function VideoTab() {
               videoOutName: stem,
             });
           }
+        }
+        if (droppedPhotos.length > 0) {
+          setPhotos(droppedPhotos);
         }
       })
       .then((unlisten) => {
@@ -417,10 +478,25 @@ export function VideoTab() {
 
   const pickPhoto = async () => {
     const picked = await openDialog({
-      multiple: false,
+      multiple: true,
       filters: [{ name: "Images", extensions: PHOTO_EXT }],
     });
-    if (typeof picked === "string") setVideoField({ videoPhotoPath: picked });
+    if (Array.isArray(picked) && picked.length > 0) {
+      setPhotos(picked);
+    } else if (typeof picked === "string") {
+      setPhotos([picked]);
+    }
+  };
+
+  const pickPhotoFolder = async () => {
+    const folder = await openDialog({ directory: true, multiple: false });
+    if (typeof folder !== "string") return;
+    try {
+      const list = await invoke<string[]>("list_photos_in_folder", { folder });
+      if (list.length > 0) setPhotos(list);
+    } catch (e) {
+      appendLog(`Photo folder scan failed: ${e}`, "err");
+    }
   };
 
   const pickOutDir = async () => {
@@ -452,8 +528,10 @@ export function VideoTab() {
   };
 
   const needsCycle =
+    effectivePhotos.length > 1 ||
     (use16x9 && (layouts16x9.length > 1 || themes16x9.length > 1)) ||
-    (use1x1 && (layouts1x1.length > 1 || themes1x1.length > 1));
+    (use1x1 && (layouts1x1.length > 1 || themes1x1.length > 1)) ||
+    (use9x16 && (layouts9x16.length > 1 || themes9x16.length > 1));
 
   const stopRender = async () => {
     setVideoField({ videoStopping: true, videoStopRequested: true });
@@ -461,8 +539,8 @@ export function VideoTab() {
   };
 
   const renderVideo = async () => {
-    if (!outDir || (!use16x9 && !use1x1) || running) return;
-    if (!isBatchMode && (!effectiveAudio || !hasSubtitles || !photoPath)) return;
+    if (!outDir || (!use16x9 && !use1x1 && !use9x16) || running) return;
+    if (!isBatchMode && (!effectiveAudio || !hasSubtitles || effectivePhotos.length === 0)) return;
 
     setVideoField({
       videoRunning: true,
@@ -506,6 +584,14 @@ export function VideoTab() {
             ...style1x1,
           });
         }
+        if (use9x16) {
+          jobs.push({
+            mode: "vertical",
+            layout: layouts9x16.join(","),
+            theme: themes9x16.join(","),
+            ...style9x16,
+          });
+        }
         return jobs;
       };
 
@@ -545,6 +631,8 @@ export function VideoTab() {
               fps,
               cycleSecs,
               encoder,
+              introCard,
+              introCue,
             });
             doneCount++;
             appendLog(`[Batch Video] Done ${cur.name}`, "ok");
@@ -583,7 +671,7 @@ export function VideoTab() {
         const res = await invoke<{ files: string[] }>("render_ambient_video", {
           pythonPath,
           mediaPath: effectiveAudio,
-          photoPath,
+          photoPath: effectivePhotos.join("|"),
           srtContent,
           outDir,
           outName: outName || fileStem(effectiveAudio),
@@ -594,6 +682,8 @@ export function VideoTab() {
           fps,
           cycleSecs,
           encoder,
+          introCard,
+          introCue,
         });
         setVideoField({
           videoProgress: { pct: 100, label: "เสร็จเรียบร้อย" },
@@ -651,17 +741,17 @@ export function VideoTab() {
           <button type="button" onClick={pickPhoto} disabled={running}>
             <ImageIcon size={14} /> {t("ambient.pickPhoto")}
           </button>
+          <button type="button" onClick={pickPhotoFolder} disabled={running}>
+            <FolderOpen size={14} /> ทั้งโฟลเดอร์รูป...
+          </button>
           <span className="muted step-file">
-            {photoPath
-              ? photoPath.split(/[\\/]/).pop()
-              : t("ambient.noPhoto")}
+            {effectivePhotos.length > 1
+              ? `${effectivePhotos.length} รูป (รูปแรก: ${effectivePhotos[0].split(/[\\/]/).pop()})`
+              : effectivePhotos.length === 1
+                ? effectivePhotos[0].split(/[\\/]/).pop()
+                : t("ambient.noPhoto")}
           </span>
-        </div>
 
-        <div className="video-topbar-right">
-          <span className="muted" style={{ fontSize: 11 }}>
-            {t("ambient.dropHint")}
-          </span>
           <button
             type="button"
             onClick={() => setShowBatchVideo(true)}
@@ -670,7 +760,47 @@ export function VideoTab() {
             <FolderOpen size={14} /> {t("batchVideo.openBtn")}
           </button>
         </div>
+
+        <div className="video-topbar-right">
+          <span className="muted" style={{ fontSize: 11 }}>
+            {t("ambient.dropHint")}
+          </span>
+        </div>
       </div>
+
+      {!isBatchMode && effectivePhotos.length > 1 && (
+        <div className="video-photo-chips">
+          {effectivePhotos.map((p, idx) => (
+            <span
+              key={p}
+              className={`video-photo-chip ${idx === 0 ? "is-first" : ""}`}
+            >
+              <span>
+                {idx === 0 ? "📌 รูปแรก: " : `${idx + 1}. `}
+                {p.split(/[\\/]/).pop()}
+              </span>
+              {idx > 0 && (
+                <button
+                  type="button"
+                  disabled={running}
+                  onClick={() =>
+                    setPhotos([p, ...effectivePhotos.filter((x) => x !== p)])
+                  }
+                >
+                  ตั้งเป็นรูปแรก
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={running}
+                onClick={() => setPhotos(effectivePhotos.filter((x) => x !== p))}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
 
       {isBatchMode && (
         <div className="batch-align-unmatched" style={{ margin: "10px 14px 0" }}>
@@ -730,10 +860,21 @@ export function VideoTab() {
                 />
                 <span>1:1 (1080×1080 Short / TikTok)</span>
               </label>
+              <label className="ambient-check-item">
+                <input
+                  type="checkbox"
+                  checked={use9x16}
+                  disabled={running}
+                  onChange={(e) =>
+                    setVideoField({ videoUse9x16: e.target.checked })
+                  }
+                />
+                <span>9:16 (1080×1920 TikTok / Shorts แนวตั้ง)</span>
+              </label>
             </div>
           </div>
 
-          {(use16x9 || use1x1) && (
+          {(use16x9 || use1x1 || use9x16) && (
             <div className="ambient-step">
               <label className="step-title">{t("ambient.step4")}</label>
 
@@ -774,6 +915,27 @@ export function VideoTab() {
                   defaultStyle={DEFAULT_SHORT_STYLE}
                   onChangeStyle={(next) =>
                     setVideoField({ videoStyle1x1: next })
+                  }
+                  disabled={running}
+                />
+              )}
+
+              {use9x16 && (
+                <AspectConfigCard
+                  label="ตั้งค่าเฉพาะ 9:16 (แนวตั้ง TikTok / Shorts)"
+                  layoutsList={LAYOUTS_9X16}
+                  selectedLayouts={layouts9x16}
+                  onChangeLayouts={(next) =>
+                    setVideoField({ videoLayouts9x16: next })
+                  }
+                  selectedThemes={themes9x16}
+                  onChangeThemes={(next) =>
+                    setVideoField({ videoThemes9x16: next })
+                  }
+                  style={style9x16}
+                  defaultStyle={DEFAULT_SHORT_STYLE}
+                  onChangeStyle={(next) =>
+                    setVideoField({ videoStyle9x16: next })
                   }
                   disabled={running}
                 />
@@ -868,6 +1030,37 @@ export function VideoTab() {
               placeholder={t("ambient.speakerField")}
               disabled={running}
             />
+            <div className="ambient-checks-row">
+              <label className="ambient-check-item">
+                <input
+                  type="checkbox"
+                  checked={introCard}
+                  disabled={running}
+                  onChange={(e) =>
+                    setVideoField({ videoIntroCard: e.target.checked })
+                  }
+                />
+                <span>แสดงการ์ดชื่อเรื่องใหญ่ก่อนเข้าเนื้อหา</span>
+              </label>
+              {introCard && (
+                <label className="ambient-check-item">
+                  <span className="muted">Transition เมื่อถึง</span>
+                  <select
+                    value={introCue}
+                    disabled={running}
+                    onChange={(e) =>
+                      setVideoField({
+                        videoIntroCue: Number(e.target.value) as 1 | 2 | 3,
+                      })
+                    }
+                  >
+                    <option value={1}>ประโยคที่ 1</option>
+                    <option value={2}>ประโยคที่ 2</option>
+                    <option value={3}>ประโยคที่ 3</option>
+                  </select>
+                </label>
+              )}
+            </div>
           </div>
 
           <div className="ambient-step">
@@ -918,8 +1111,8 @@ export function VideoTab() {
                   onClick={renderVideo}
                   disabled={
                     !outDir ||
-                    (!use16x9 && !use1x1) ||
-                    (!isBatchMode && (!effectiveAudio || !hasSubtitles || !photoPath))
+                    (!use16x9 && !use1x1 && !use9x16) ||
+                    (!isBatchMode && (!effectiveAudio || !hasSubtitles || effectivePhotos.length === 0))
                   }
                 >
                   <Film size={14} />{" "}

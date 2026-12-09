@@ -142,6 +142,8 @@ pub async fn render_ambient_video(
     fps: u32,
     cycle_secs: u32,
     encoder: String,
+    intro_card: Option<bool>,
+    intro_cue: Option<u32>,
 ) -> Result<AmbientRenderResult, String> {
     if jobs.is_empty() {
         return Err("No video aspect ratio selected".to_string());
@@ -201,6 +203,11 @@ pub async fn render_ambient_video(
             }
             if !speaker.trim().is_empty() {
                 cmd.args(["--speaker", speaker.trim()]);
+            }
+            if intro_card.unwrap_or(false) {
+                cmd.args(["--intro-card"]);
+                let cue = intro_cue.unwrap_or(2).clamp(1, 3);
+                cmd.args(["--intro-cue", &cue.to_string()]);
             }
 
             // Ensure bundled ffmpeg/ffprobe directory is on PATH for make_video.py

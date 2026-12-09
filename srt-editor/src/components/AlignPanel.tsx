@@ -30,7 +30,6 @@ import {
   type AlignmentSettings,
 } from "../lib/align/types";
 import { runForcedAlignment } from "../lib/pipeline/align";
-import { BatchAlignDialog } from "./BatchAlignDialog";
 
 export function AlignPanel() {
   const mediaPath = useAppStore((s) => s.mediaPath);
@@ -48,7 +47,7 @@ export function AlignPanel() {
   const t = useT();
 
   const [expanded, setExpanded] = useState(true);
-  const [showBatchAlign, setShowBatchAlign] = useState(false);
+  const setShowBatchAlign = useAppStore((s) => s.setShowBatchAlign);
   const [showGlossary, setShowGlossary] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [alignSettings, setAlignSettings] = useState<AlignmentSettings>(
@@ -433,9 +432,6 @@ export function AlignPanel() {
             </div>
           )}
         </div>
-      )}
-      {showBatchAlign && (
-        <BatchAlignDialog onClose={() => setShowBatchAlign(false)} />
       )}
     </section>
   );
