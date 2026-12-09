@@ -603,7 +603,7 @@ class AnimatedBackdrop:
             out[y1:y2, x1:x2] = (patch * (1.0 - self.card_alpha_t) + self.card_rgb_t * self.card_alpha_t).clamp(0.0, 255.0)
         return out
 
-    def render_bg_arr(self, t: float, cycle_secs: float = 45.0) -> np.ndarray:
+    def render_bg_arr(self, t: float, cycle_secs: float = 45.0, apply_overlay: bool = True) -> np.ndarray:
         # Boost speed slightly like dhamma-player (playBoost = 1.2)
         ft = t * 1.2
         base, orb_colors = theme_at_time(self.theme, t, cycle_secs)
@@ -636,25 +636,26 @@ class AnimatedBackdrop:
         np.clip(arr, 0, 255, out=arr)
         out = arr.astype(np.uint8)
 
-        if self.layout == "blend":
-            y1, y2 = self.py, self.py + self.ph
-            x1, x2 = self.px, self.px + self.pw
-            bg_patch = out[y1:y2, x1:x2].astype(np.float32)
-            bg_luma = (0.299 * bg_patch[..., 0] + 0.587 * bg_patch[..., 1] + 0.114 * bg_patch[..., 2])[..., None]
-            lum_patch = np.clip(bg_patch + (self.p_luma - bg_luma), 0.0, 255.0)
-            out[y1:y2, x1:x2] = np.clip(bg_patch * (1.0 - self.p_alpha) + lum_patch * self.p_alpha, 0, 255).astype(np.uint8)
-        elif self.card_bbox is not None and self.card_rgb is not None and self.card_alpha is not None:
-            x1, y1, x2, y2 = self.card_bbox
-            patch = out[y1:y2, x1:x2].astype(np.float32)
-            out[y1:y2, x1:x2] = np.clip(
-                patch * (1.0 - self.card_alpha) + self.card_rgb * self.card_alpha,
-                0,
-                255,
-            ).astype(np.uint8)
+        if apply_overlay:
+            if self.layout == "blend":
+                y1, y2 = self.py, self.py + self.ph
+                x1, x2 = self.px, self.px + self.pw
+                bg_patch = out[y1:y2, x1:x2].astype(np.float32)
+                bg_luma = (0.299 * bg_patch[..., 0] + 0.587 * bg_patch[..., 1] + 0.114 * bg_patch[..., 2])[..., None]
+                lum_patch = np.clip(bg_patch + (self.p_luma - bg_luma), 0.0, 255.0)
+                out[y1:y2, x1:x2] = np.clip(bg_patch * (1.0 - self.p_alpha) + lum_patch * self.p_alpha, 0, 255).astype(np.uint8)
+            elif self.card_bbox is not None and self.card_rgb is not None and self.card_alpha is not None:
+                x1, y1, x2, y2 = self.card_bbox
+                patch = out[y1:y2, x1:x2].astype(np.float32)
+                out[y1:y2, x1:x2] = np.clip(
+                    patch * (1.0 - self.card_alpha) + self.card_rgb * self.card_alpha,
+                    0,
+                    255,
+                ).astype(np.uint8)
         return out
 
-    def render_bg(self, t: float, cycle_secs: float = 45.0) -> Image.Image:
-        return Image.fromarray(self.render_bg_arr(t, cycle_secs), mode="RGB")
+    def render_bg(self, t: float, cycle_secs: float = 45.0, apply_overlay: bool = True) -> Image.Image:
+        return Image.fromarray(self.render_bg_arr(t, cycle_secs, apply_overlay=apply_overlay), mode="RGB")
 
 
 # ---------------------------------------------------------------------------
@@ -1288,26 +1289,12 @@ def generate_video(
                     is_lr_slide = {lay_a, lay_b} == {"card-left", "card-right"}
                     if is_lr_slide and bd_a.card_overlay is not None and bd_b.card_overlay is not None:
                         # Slide card horizontally & slide lyrics pane across the fluid canvas
-                        bg_only = AnimatedBackdrop.render_bg(
-                            type("Tmp", (), {
-                                "theme": bd_a.theme, "lw": bd_a.lw, "lh": bd_a.lh,
-                                "max_dim": bd_a.max_dim, "xx": bd_a.xx, "yy": bd_a.yy,
-                                "vig_mul": bd_a.vig_mul, "width": bd_a.width, "height": bd_a.height,
-                                "grain": bd_a.grain, "layout": "none", "card_overlay": None,
-                            })(),
-                            t,
-                            cycle_secs,
-                        ).convert("RGBA")
+                        bg_only = bd_a.render_bg(t, cycle_secs, apply_overlay=False).convert("RGBA")
                         # Shift card-left <-> card-right by ~54% of frame width
                         shift_total = int(round(width * 0.54))
                         dir_sign = 1 if lay_a == "card-left" else -1
                         off_a = int(round(dir_sign * shift_total * alpha))
                         off_b = int(round(-dir_sign * shift_total * (1.0 - alpha)))
-                        card_blend = Image.blend(
-                            Image.new("RGBA", (width, height), (0, 0, 0, 0)),
-                            bd_a.card_overlay,
-                            1.0 - alpha,
-                        )
                         ov_a = Image.new("RGBA", (width, height), (0, 0, 0, 0))
                         ov_a.alpha_composite(bd_a.card_overlay, dest=(off_a, 0))
                         ov_b = Image.new("RGBA", (width, height), (0, 0, 0, 0))
