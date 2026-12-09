@@ -25,6 +25,16 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
+try:
+    import torch
+    import torch.nn.functional as F
+
+    HAS_CUDA_TORCH = bool(torch.cuda.is_available())
+except Exception:
+    torch = None
+    F = None
+    HAS_CUDA_TORCH = False
+
 
 # ---------------------------------------------------------------------------
 # Exact THEMES & FLUID_ORBS_CONFIG from dhamma-player/app/page.tsx
@@ -525,6 +535,69 @@ class AnimatedBackdrop:
                 self.card_rgb = None
                 self.card_alpha = None
 
+        self.gpu_ready = False
+        if HAS_CUDA_TORCH and torch is not None:
+            try:
+                dev = torch.device("cuda")
+                self.xx_t = torch.from_numpy(self.xx).to(dev)
+                self.yy_t = torch.from_numpy(self.yy).to(dev)
+                self.vig_mul_t = torch.from_numpy(self.vig_mul).to(dev)
+                self.grain_t = torch.from_numpy(self.grain.astype(np.float32)).to(dev)
+                if layout == "blend":
+                    self.p_luma_t = torch.from_numpy(self.p_luma).to(dev)
+                    self.p_alpha_t = torch.from_numpy(self.p_alpha).to(dev)
+                elif layout != "none" and self.card_bbox is not None and self.card_rgb is not None and self.card_alpha is not None:
+                    self.card_rgb_t = torch.from_numpy(self.card_rgb).to(dev)
+                    self.card_alpha_t = torch.from_numpy(self.card_alpha).to(dev)
+                self.gpu_ready = True
+            except Exception:
+                self.gpu_ready = False
+
+    def render_bg_gpu(self, t: float, cycle_secs: float = 45.0):
+        dev = torch.device("cuda")
+        ft = t * 1.2
+        base_np, orb_colors_np = theme_at_time(self.theme, t, cycle_secs)
+        base_t = torch.from_numpy(base_np).to(dev)
+        canvas = base_t.view(1, 1, 3).expand(self.lh, self.lw, 3).clone()
+
+        for i, orb in enumerate(FLUID_ORBS_CONFIG):
+            ox = (orb["cx"] + math.sin(ft * orb["sx"] + orb["phase"]) * orb["rx"]) * self.lw
+            oy = (orb["cy"] + math.cos(ft * orb["sy"] + orb["phase"] * 1.3) * orb["ry"]) * self.lh
+            breathe = 1.0 + 0.16 * math.sin(ft * 0.75 + orb["phase"])
+            radius = max(1.0, orb["size"] * self.max_dim * breathe)
+
+            d = torch.sqrt((self.xx_t - ox) ** 2 + (self.yy_t - oy) ** 2) / radius
+            a = torch.where(
+                d <= 0.55,
+                orb["alpha"] * (1.0 - 0.55 * (d / 0.55)),
+                torch.where(d < 1.0, orb["alpha"] * 0.45 * (1.0 - (d - 0.55) / 0.45), 0.0),
+            ).unsqueeze(-1)
+            orb_col = torch.from_numpy(orb_colors_np[i]).to(dev).view(1, 1, 3)
+            if orb["isShadow"]:
+                canvas = canvas * (1.0 - a) + orb_col * a
+            else:
+                src = orb_col * a
+                canvas = 255.0 - (255.0 - canvas) * (255.0 - src) / 255.0
+
+        canvas = (canvas * self.vig_mul_t).clamp(0.0, 255.0)
+        # NCHW bilinear upscale to full resolution on GPU
+        nchw = canvas.permute(2, 0, 1).unsqueeze(0)
+        up = F.interpolate(nchw, size=(self.height, self.width), mode="bilinear", align_corners=False)
+        out = (up.squeeze(0).permute(1, 2, 0) + self.grain_t).clamp(0.0, 255.0)
+
+        if self.layout == "blend":
+            y1, y2 = self.py, self.py + self.ph
+            x1, x2 = self.px, self.px + self.pw
+            bg_patch = out[y1:y2, x1:x2]
+            bg_luma = (0.299 * bg_patch[..., 0:1] + 0.587 * bg_patch[..., 1:2] + 0.114 * bg_patch[..., 2:3])
+            lum_patch = (bg_patch + (self.p_luma_t - bg_luma)).clamp(0.0, 255.0)
+            out[y1:y2, x1:x2] = (bg_patch * (1.0 - self.p_alpha_t) + lum_patch * self.p_alpha_t).clamp(0.0, 255.0)
+        elif self.card_bbox is not None and hasattr(self, "card_rgb_t"):
+            x1, y1, x2, y2 = self.card_bbox
+            patch = out[y1:y2, x1:x2]
+            out[y1:y2, x1:x2] = (patch * (1.0 - self.card_alpha_t) + self.card_rgb_t * self.card_alpha_t).clamp(0.0, 255.0)
+        return out
+
     def render_bg_arr(self, t: float, cycle_secs: float = 45.0) -> np.ndarray:
         # Boost speed slightly like dhamma-player (playBoost = 1.2)
         ft = t * 1.2
@@ -596,6 +669,9 @@ class RenderedCueLayout:
     active_alpha: np.ndarray
     active_x_min: int
     active_x_max: int
+    sprite_gpu: Optional[dict] = None
+    active_rgb_t: object = None
+    active_alpha_t: object = None
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -708,6 +784,23 @@ def build_cue_layouts(
         x_max = int(col_has_text[-1]) if len(col_has_text) > 0 else 0
 
         y_center = cur_y + block_h / 2.0
+        act_rgb = act_arr[..., :3].copy()
+        act_alp = (act_arr[..., 3:4] / 255.0).copy()
+        sprite_gpu = None
+        act_rgb_t = None
+        act_alp_t = None
+        if HAS_CUDA_TORCH and torch is not None:
+            try:
+                dev = torch.device("cuda")
+                sprite_gpu = {
+                    bl: (torch.from_numpy(r).to(dev), torch.from_numpy(a).to(dev))
+                    for bl, (r, a) in sprite_np.items()
+                }
+                act_rgb_t = torch.from_numpy(act_rgb).to(dev)
+                act_alp_t = torch.from_numpy(act_alp).to(dev)
+            except Exception:
+                sprite_gpu = None
+
         layouts.append(
             RenderedCueLayout(
                 cue=cue,
@@ -717,10 +810,13 @@ def build_cue_layouts(
                 sprites=sprites,
                 active_sprite=active_sprite,
                 sprite_np=sprite_np,
-                active_rgb=act_arr[..., :3].copy(),
-                active_alpha=(act_arr[..., 3:4] / 255.0).copy(),
+                active_rgb=act_rgb,
+                active_alpha=act_alp,
                 active_x_min=x_min,
                 active_x_max=x_max,
+                sprite_gpu=sprite_gpu,
+                active_rgb_t=act_rgb_t,
+                active_alpha_t=act_alp_t,
             )
         )
         cur_y += block_h + cue_gap
@@ -821,6 +917,98 @@ def apply_karaoke_sweep(sprite: Image.Image, sweep_pct: float, wave: bool = True
         arr[..., 3] *= mul[None, :]
 
     return Image.fromarray(arr.astype(np.uint8), mode="RGBA")
+
+
+def composite_lyrics_gpu(
+    bg_t,
+    layouts: List[RenderedCueLayout],
+    t: float,
+    pane_x: int,
+    pane_y: int,
+    pane_w: int,
+    pane_h: int,
+    focus_y_offset: float,
+    inactive_base_alpha: float = 0.78,
+):
+    dev = bg_t.device
+    active_idx, focus_idx, scroll_y, sweep_pct = compute_timeline_state(t, layouts)
+    target_screen_y = pane_h * focus_y_offset
+
+    for i, lay in enumerate(layouts):
+        if i == active_idx:
+            spr_h = lay.active_rgb_t.shape[0]
+            sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr_h / 2.0))
+            if sprite_top + spr_h <= 0 or sprite_top >= pane_h:
+                continue
+
+            rgb = lay.active_rgb_t
+            alp = lay.active_alpha_t
+            if lay.active_x_max > lay.active_x_min:
+                span = max(1, lay.active_x_max - lay.active_x_min)
+                xs = torch.arange(rgb.shape[1], device=dev, dtype=torch.float32)
+                pos = (xs - lay.active_x_min) / span
+                s0 = sweep_pct
+                s1 = sweep_pct + 0.08
+                mul = torch.where(
+                    pos <= s0,
+                    1.0,
+                    torch.where(pos >= s1, 0.42, 1.0 - 0.58 * (pos - s0) / 0.08),
+                )
+                taper = 1.0 if sweep_pct <= 0.78 else max(0.0, (1.0 - sweep_pct) / 0.22)
+                taper = taper * taper * (3.0 - 2.0 * taper)
+                wave_env = torch.exp(-((pos - sweep_pct) / 0.075) ** 2) * taper
+                mul = mul * (1.0 + 0.28 * wave_env)
+                alp = (alp * mul.view(1, -1, 1)).clamp(0.0, 1.0)
+                shifts = torch.round(wave_env * 5.0).to(torch.int32)
+                max_s = int(shifts.max().item())
+                if max_s > 0:
+                    rgb = rgb.clone()
+                    for s_val in range(1, max_s + 1):
+                        cols = torch.where(shifts == s_val)[0]
+                        if cols.numel() == 0:
+                            continue
+                        rgb[: spr_h - s_val, cols, :] = rgb[s_val:spr_h, cols, :]
+                        rgb[spr_h - s_val :, cols, :] = 0.0
+                        alp[: spr_h - s_val, cols, :] = alp[s_val:spr_h, cols, :]
+                        alp[spr_h - s_val :, cols, :] = 0.0
+            eff_alpha = 1.0
+        else:
+            dist = abs(i - focus_idx)
+            alpha = max(inactive_base_alpha * 0.48, inactive_base_alpha - dist * 0.08)
+            blur = 1.3 if dist == 0 else (1.7 if dist == 1 else (2.2 if dist == 2 else (2.7 if dist == 3 else 3.2)))
+            rgb, alp = lay.sprite_gpu[blur]
+            spr_h = rgb.shape[0]
+            sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr_h / 2.0))
+            if sprite_top + spr_h <= 0 or sprite_top >= pane_h:
+                continue
+
+            center_y = sprite_top + spr_h / 2.0
+            if center_y < pane_h * 0.18:
+                alpha *= max(0.0, center_y / (pane_h * 0.18))
+            elif center_y > pane_h * 0.82:
+                alpha *= max(0.0, (pane_h - center_y) / (pane_h * 0.18))
+            if alpha <= 0.02:
+                continue
+            eff_alpha = alpha
+
+        src_y0 = max(0, -sprite_top)
+        src_y1 = min(spr_h, pane_h - sprite_top)
+        if src_y1 <= src_y0:
+            continue
+        dst_y0 = pane_y + sprite_top + src_y0
+        dst_y1 = pane_y + sprite_top + src_y1
+        dst_x0 = pane_x
+        dst_x1 = pane_x + min(pane_w, rgb.shape[1])
+        src_w = dst_x1 - dst_x0
+
+        a_slice = alp[src_y0:src_y1, :src_w, :] * eff_alpha
+        r_slice = rgb[src_y0:src_y1, :src_w, :]
+        dst_patch = bg_t[dst_y0:dst_y1, dst_x0:dst_x1]
+        bg_t[dst_y0:dst_y1, dst_x0:dst_x1] = (
+            dst_patch * (1.0 - a_slice) + r_slice * a_slice
+        ).clamp(0.0, 255.0)
+
+    return bg_t
 
 
 def composite_lyrics_arr(
@@ -1050,6 +1238,12 @@ def generate_video(
     )
 
     use_nvenc = encoder == "nvenc" or (encoder == "auto" and has_nvenc())
+    use_gpu_render = (
+        HAS_CUDA_TORCH
+        and all(s[1].gpu_ready for s in slots)
+        and (len(layouts) == 0 or layouts[0].sprite_gpu is not None)
+    )
+    print(f"[{mode}] Frame renderer: {'PyTorch CUDA (' + torch.cuda.get_device_name(0) + ')' if use_gpu_render else 'NumPy CPU'}")
     vcodec_args = (
         ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "19"]
         if use_nvenc
@@ -1121,34 +1315,63 @@ def generate_video(
                             layouts, t, cur_px, cur_py, pw_a, ph_a, fy_a,
                             inactive_base_alpha=inactive_opacity,
                         )
+                        frame_bytes = frame_img.tobytes()
                     else:
-                        img_a = composite_lyrics(
-                            bd_a.render_bg(t, cycle_secs),
+                        if use_gpu_render:
+                            t_a = composite_lyrics_gpu(
+                                bd_a.render_bg_gpu(t, cycle_secs),
+                                layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
+                                inactive_base_alpha=inactive_opacity,
+                            )
+                            t_b = composite_lyrics_gpu(
+                                bd_b.render_bg_gpu(t, cycle_secs),
+                                layouts, t, px_b, py_b, pw_b, ph_b, fy_b,
+                                inactive_base_alpha=inactive_opacity,
+                            )
+                            frame_bytes = (t_a * (1.0 - alpha) + t_b * alpha).clamp(0.0, 255.0).byte().cpu().numpy().tobytes()
+                        else:
+                            img_a = composite_lyrics(
+                                bd_a.render_bg(t, cycle_secs),
+                                layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
+                                inactive_base_alpha=inactive_opacity,
+                            )
+                            img_b = composite_lyrics(
+                                bd_b.render_bg(t, cycle_secs),
+                                layouts, t, px_b, py_b, pw_b, ph_b, fy_b,
+                                inactive_base_alpha=inactive_opacity,
+                            )
+                            frame_bytes = Image.blend(img_a, img_b, alpha).tobytes()
+                else:
+                    if use_gpu_render:
+                        frame_t = composite_lyrics_gpu(
+                            bd_a.render_bg_gpu(t, cycle_secs),
                             layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
                             inactive_base_alpha=inactive_opacity,
                         )
-                        img_b = composite_lyrics(
-                            bd_b.render_bg(t, cycle_secs),
-                            layouts, t, px_b, py_b, pw_b, ph_b, fy_b,
+                        frame_bytes = frame_t.byte().cpu().numpy().tobytes()
+                    else:
+                        frame_arr = composite_lyrics_arr(
+                            bd_a.render_bg_arr(t, cycle_secs),
+                            layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
                             inactive_base_alpha=inactive_opacity,
                         )
-                        frame_img = Image.blend(img_a, img_b, alpha)
-                    frame_bytes = frame_img.tobytes()
+                        frame_bytes = frame_arr.tobytes()
+            else:
+                _, bd, px, py, pw, ph, fy = slots[0]
+                if use_gpu_render:
+                    frame_t = composite_lyrics_gpu(
+                        bd.render_bg_gpu(t, cycle_secs),
+                        layouts, t, px, py, pw, ph, fy,
+                        inactive_base_alpha=inactive_opacity,
+                    )
+                    frame_bytes = frame_t.byte().cpu().numpy().tobytes()
                 else:
                     frame_arr = composite_lyrics_arr(
-                        bd_a.render_bg_arr(t, cycle_secs),
-                        layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
+                        bd.render_bg_arr(t, cycle_secs),
+                        layouts, t, px, py, pw, ph, fy,
                         inactive_base_alpha=inactive_opacity,
                     )
                     frame_bytes = frame_arr.tobytes()
-            else:
-                _, bd, px, py, pw, ph, fy = slots[0]
-                frame_arr = composite_lyrics_arr(
-                    bd.render_bg_arr(t, cycle_secs),
-                    layouts, t, px, py, pw, ph, fy,
-                    inactive_base_alpha=inactive_opacity,
-                )
-                frame_bytes = frame_arr.tobytes()
 
             proc.stdin.write(frame_bytes)
 
