@@ -13,9 +13,12 @@ Ports the visual engine of dhamma-player (https://luangpu.vercel.app/) to MP4:
 
 import argparse
 import colorsys
+import json
 import math
+import os
 import random
 import re
+import shutil
 import subprocess
 import unicodedata
 from dataclasses import dataclass
@@ -349,6 +352,90 @@ def split_thai_clusters(text: str) -> List[str]:
     return clusters
 
 
+_WORD_TOKEN_CACHE: Dict[str, List[str]] = {}
+
+try:
+    from pythainlp.tokenize import word_tokenize as _pythai_word_tokenize
+except Exception:
+    _pythai_word_tokenize = None
+
+
+def _merge_thai_tokens(tokens: List[str]) -> List[str]:
+    """Keep Thai repeat/abbrev marks and trailing punctuation attached to previous word."""
+    merged: List[str] = []
+    for tok in tokens:
+        if not tok:
+            continue
+        first = tok[0]
+        is_attach = (
+            first in ("ๆ", "ฯ", ",", ".", "!", "?", ";", ":", ")", "]", "”", "’", "%")
+            or unicodedata.combining(first) != 0
+            or ("\u0e31" <= first <= "\u0e3a")
+            or ("\u0e47" <= first <= "\u0e4e")
+        )
+        if is_attach and merged and not merged[-1].isspace():
+            merged[-1] += tok
+        else:
+            merged.append(tok)
+    return merged
+
+
+def batch_tokenize_thai(texts: List[str]) -> None:
+    """Populate _WORD_TOKEN_CACHE for all given texts in one pass."""
+    missing = [t for t in dict.fromkeys(texts) if t and t not in _WORD_TOKEN_CACHE]
+    if not missing:
+        return
+
+    if _pythai_word_tokenize is not None:
+        for t in missing:
+            try:
+                _WORD_TOKEN_CACHE[t] = _merge_thai_tokens(
+                    _pythai_word_tokenize(t, engine="newmm", keep_whitespace=True)
+                )
+            except Exception:
+                _WORD_TOKEN_CACHE[t] = split_thai_clusters(t)
+        return
+
+    js_runtime = shutil.which("bun") or shutil.which("node")
+    if js_runtime:
+        js = (
+            "const fs=require('fs');"
+            "const seg=new Intl.Segmenter('th',{granularity:'word'});"
+            "const texts=JSON.parse(fs.readFileSync(0,'utf8'));"
+            "process.stdout.write(JSON.stringify(texts.map(t=>Array.from(seg.segment(t),s=>s.segment))));"
+        )
+        try:
+            kwargs: dict = {
+                "input": json.dumps(missing, ensure_ascii=False),
+                "text": True,
+                "capture_output": True,
+                "encoding": "utf-8",
+                "timeout": 15,
+            }
+            if os.name == "nt":
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            proc = subprocess.run([js_runtime, "-e", js], **kwargs)
+            if proc.returncode == 0 and proc.stdout:
+                parsed = json.loads(proc.stdout)
+                if isinstance(parsed, list) and len(parsed) == len(missing):
+                    for t, toks in zip(missing, parsed):
+                        _WORD_TOKEN_CACHE[t] = _merge_thai_tokens(toks)
+                    return
+        except Exception:
+            pass
+
+    for t in missing:
+        _WORD_TOKEN_CACHE[t] = split_thai_clusters(t)
+
+
+def tokenize_thai_words(text: str) -> List[str]:
+    if not text:
+        return []
+    if text not in _WORD_TOKEN_CACHE:
+        batch_tokenize_thai([text])
+    return _WORD_TOKEN_CACHE.get(text) or split_thai_clusters(text)
+
+
 def wrap_text(
     text: str,
     font: ImageFont.FreeTypeFont,
@@ -357,24 +444,39 @@ def wrap_text(
 ) -> List[str]:
     if not text:
         return [""]
-    clusters = split_thai_clusters(text)
     lines: List[str] = []
-    current = ""
-    for cl in clusters:
-        candidate = current + cl
-        if measure_text_width(candidate, font, qfont) <= max_width or not current:
-            current = candidate
-        else:
-            last_space = current.rfind(" ")
-            if last_space > len(current) * 0.5:
-                lines.append(current[:last_space].rstrip())
-                current = current[last_space + 1 :] + cl
-            else:
+    for para in text.split("\n"):
+        if not para:
+            lines.append("")
+            continue
+        tokens = tokenize_thai_words(para)
+        current = ""
+        for tok in tokens:
+            if not current and tok.isspace():
+                continue
+            candidate = current + tok
+            if measure_text_width(candidate, font, qfont) <= max_width:
+                current = candidate
+                continue
+            if current:
                 lines.append(current.rstrip())
-                current = cl.lstrip()
-    if current:
-        lines.append(current.rstrip())
-    return lines
+                current = ""
+            if tok.isspace():
+                continue
+            if measure_text_width(tok, font, qfont) <= max_width:
+                current = tok.lstrip()
+            else:
+                # Single word wider than max_width: fall back to cluster wrapping
+                for cl in split_thai_clusters(tok):
+                    cand_cl = current + cl
+                    if measure_text_width(cand_cl, font, qfont) <= max_width or not current:
+                        current = cand_cl
+                    else:
+                        lines.append(current.rstrip())
+                        current = cl.lstrip()
+        if current:
+            lines.append(current.rstrip())
+    return lines or [""]
 
 
 # ---------------------------------------------------------------------------
@@ -839,6 +941,8 @@ def build_cue_layouts(
 
     blur_levels = [1.3, 1.7, 2.2, 2.7, 3.2]
     pad = 28
+
+    batch_tokenize_thai([p for c in cues for p in c.text.split("\n") if p])
 
     for cue in cues:
         wrapped = wrap_text(cue.text, font, pane_width - pad * 2, qfont=qfont)
