@@ -633,6 +633,11 @@ class AnimatedBackdrop:
 
         # Card overlay (for card-left, card-right, mini-top, card-top)
         self.card_overlay: Optional[Image.Image] = None
+        self.card_img: Optional[Image.Image] = None
+        self.card_pad: int = 24
+        self.text_overlay: Optional[Image.Image] = None
+        self.text_anchor: Tuple[int, int] = (0, 0)
+        self.photo_rect: Tuple[int, int, int, int] = (0, 0, width, height)
         self.card_pos: Tuple[int, int] = (0, 0)
 
         if layout == "blend":
@@ -665,6 +670,8 @@ class AnimatedBackdrop:
 
             portrait = portrait.resize((target_w, target_h), Image.Resampling.LANCZOS)
             self.pw, self.ph = target_w, target_h
+            self.photo_rect = (self.px, self.py, self.pw, self.ph)
+            self.text_anchor = (self.px + self.pw // 2, self.py + self.ph // 2)
 
             pyy, pxx = np.mgrid[0:target_h, 0:target_w].astype(np.float32)
             nx = (pxx - target_w * 0.5) / (target_w * 0.46)
@@ -679,7 +686,8 @@ class AnimatedBackdrop:
         else:
             # Build static RGBA overlay containing rounded photo card + title + speaker
             overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-            draw = ImageDraw.Draw(overlay)
+            text_overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(text_overlay)
             t_font = ImageFont.truetype(font_path, 34 if mode == "long" else 30)
             s_font = ImageFont.truetype(font_path, 24 if mode == "long" else 22)
 
@@ -694,6 +702,7 @@ class AnimatedBackdrop:
                 # Centered title & speaker under card
                 center_x = cx + card_size // 2
                 ty = cy + card_size + 26
+                self.text_anchor = (center_x, ty)
                 if title:
                     tw = t_font.getlength(title)
                     draw.text((center_x - tw / 2, ty), title, font=t_font, fill=(255, 255, 255, 240))
@@ -709,6 +718,7 @@ class AnimatedBackdrop:
                 overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
                 tx = cx + card_size + 28
                 ty = cy + 28
+                self.text_anchor = (tx, ty)
                 if title:
                     draw.text((tx, ty), title, font=t_font, fill=(255, 255, 255, 245))
                     ty += 44
@@ -722,11 +732,19 @@ class AnimatedBackdrop:
                 overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
                 tx = cx + card_size + 36
                 ty = cy + card_size - 96
+                self.text_anchor = (tx, ty)
                 if title:
                     draw.text((tx, ty), title, font=t_font, fill=(255, 255, 255, 245))
                     ty += 44
                 if speaker:
                     draw.text((tx, ty), speaker, font=s_font, fill=(255, 255, 255, 175))
+
+            if layout != "none":
+                overlay.alpha_composite(text_overlay)
+                self.card_img = card_img
+                self.card_pad = pad
+                self.text_overlay = text_overlay
+                self.photo_rect = (cx, cy, card_size, card_size)
 
             self.card_overlay = overlay
             ov_arr = np.asarray(overlay, dtype=np.float32)
@@ -1388,6 +1406,116 @@ def layout_geometry(mode: str, eff_layout: str) -> Tuple[int, int, int, int, int
         return width, height, pane_x, pane_y, pane_w, pane_h, focus_y
 
 
+def _composite_rgba_onto_rgb(
+    bg_arr: np.ndarray,
+    rgba_img: Image.Image,
+    dest_x: int,
+    dest_y: int,
+    weight: float,
+) -> None:
+    """Alpha-composite an RGBA PIL image onto RGB float32/uint8 array with bounds clipping."""
+    if weight <= 0.001:
+        return
+    fh, fw = bg_arr.shape[:2]
+    iw, ih = rgba_img.size
+    x1 = max(0, dest_x)
+    y1 = max(0, dest_y)
+    x2 = min(fw, dest_x + iw)
+    y2 = min(fh, dest_y + ih)
+    if x2 <= x1 or y2 <= y1:
+        return
+    sx1, sy1 = x1 - dest_x, y1 - dest_y
+    sx2, sy2 = sx1 + (x2 - x1), sy1 + (y2 - y1)
+    src = np.asarray(rgba_img, dtype=np.float32)[sy1:sy2, sx1:sx2]
+    a = (src[..., 3:4] / 255.0) * weight
+    patch = bg_arr[y1:y2, x1:x2]
+    bg_arr[y1:y2, x1:x2] = patch * (1.0 - a) + src[..., :3] * a
+
+
+def _composite_blend_portrait(
+    bg_arr: np.ndarray,
+    bd: "AnimatedBackdrop",
+    dest_x: int,
+    dest_y: int,
+    dest_w: int,
+    dest_h: int,
+    weight: float,
+) -> None:
+    """Resize and luminosity-blend portrait onto RGB float32 array at arbitrary rect."""
+    if weight <= 0.001 or dest_w <= 0 or dest_h <= 0:
+        return
+    fh, fw = bg_arr.shape[:2]
+    x1 = max(0, dest_x)
+    y1 = max(0, dest_y)
+    x2 = min(fw, dest_x + dest_w)
+    y2 = min(fh, dest_y + dest_h)
+    if x2 <= x1 or y2 <= y1:
+        return
+    luma_img = Image.fromarray(bd.p_luma[..., 0], mode="F").resize((dest_w, dest_h), Image.Resampling.BILINEAR)
+    alpha_img = Image.fromarray(bd.p_alpha[..., 0], mode="F").resize((dest_w, dest_h), Image.Resampling.BILINEAR)
+    sx1, sy1 = x1 - dest_x, y1 - dest_y
+    sx2, sy2 = sx1 + (x2 - x1), sy1 + (y2 - y1)
+    luma = np.asarray(luma_img, dtype=np.float32)[sy1:sy2, sx1:sx2, None]
+    a = np.asarray(alpha_img, dtype=np.float32)[sy1:sy2, sx1:sx2, None] * weight
+    patch = bg_arr[y1:y2, x1:x2]
+    bg_luma = (0.299 * patch[..., 0:1] + 0.587 * patch[..., 1:2] + 0.114 * patch[..., 2:3])
+    lum_patch = np.clip(patch + (luma - bg_luma), 0.0, 255.0)
+    bg_arr[y1:y2, x1:x2] = np.clip(patch * (1.0 - a) + lum_patch * a, 0.0, 255.0)
+
+
+def _render_layout_transition(
+    bg_rgb_arr: np.ndarray,
+    bd_a: "AnimatedBackdrop",
+    bd_b: "AnimatedBackdrop",
+    alpha: float,
+) -> np.ndarray:
+    """Morph/transform photo, card, and title/speaker smoothly between any two layouts."""
+    out = bg_rgb_arr.astype(np.float32).copy()
+    ax, ay, aw, ah = bd_a.photo_rect
+    bx, by, bw, bh = bd_b.photo_rect
+
+    # Interpolated shared photo/card rect so every layout morphs & glides smoothly
+    cur_x = int(round(ax + (bx - ax) * alpha))
+    cur_y = int(round(ay + (by - ay) * alpha))
+    cur_w = max(16, int(round(aw + (bw - aw) * alpha)))
+    cur_h = max(16, int(round(ah + (bh - ah) * alpha)))
+
+    tax, tay = bd_a.text_anchor
+    tbx, tby = bd_b.text_anchor
+    tdx = tbx - tax
+    tdy = tby - tay
+
+    # Layer A (fading out while transforming toward B's position/size)
+    w_a = 1.0 - alpha
+    if bd_a.layout == "blend":
+        _composite_blend_portrait(out, bd_a, cur_x, cur_y, cur_w, cur_h, w_a)
+    elif bd_a.card_img is not None:
+        pad_a = int(round(bd_a.card_pad * (cur_w / max(1, aw))))
+        card_a = bd_a.card_img.resize((cur_w + pad_a * 2, cur_h + pad_a * 2), Image.Resampling.BILINEAR)
+        _composite_rgba_onto_rgb(out, card_a, cur_x - pad_a, cur_y - pad_a, w_a)
+        if bd_a.text_overlay is not None:
+            _composite_rgba_onto_rgb(out, bd_a.text_overlay, int(round(tdx * alpha)), int(round(tdy * alpha)), w_a)
+
+    # Layer B (fading in while arriving from A's position/size into B's position/size)
+    w_b = alpha
+    if bd_b.layout == "blend":
+        _composite_blend_portrait(out, bd_b, cur_x, cur_y, cur_w, cur_h, w_b)
+    elif bd_b.card_img is not None:
+        pad_b = int(round(bd_b.card_pad * (cur_w / max(1, bw))))
+        card_b = bd_b.card_img.resize((cur_w + pad_b * 2, cur_h + pad_b * 2), Image.Resampling.BILINEAR)
+        _composite_rgba_onto_rgb(out, card_b, cur_x - pad_b, cur_y - pad_b, w_b)
+        if bd_b.text_overlay is not None:
+            _composite_rgba_onto_rgb(
+                out,
+                bd_b.text_overlay,
+                int(round(-tdx * (1.0 - alpha))),
+                int(round(-tdy * (1.0 - alpha))),
+                w_b,
+            )
+
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 def generate_video(
     audio_path: Path,
     photo_path: Path,
@@ -1501,53 +1629,19 @@ def generate_video(
                     alpha = alpha * alpha * (3.0 - 2.0 * alpha)
                     next_idx = (slot_idx + 1) % len(slots)
                     lay_b, bd_b, px_b, py_b, pw_b, ph_b, fy_b = slots[next_idx]
-                    is_lr_slide = {lay_a, lay_b} == {"card-left", "card-right"}
-                    if is_lr_slide and bd_a.card_overlay is not None and bd_b.card_overlay is not None:
-                        # Slide card horizontally & slide lyrics pane across the fluid canvas
-                        bg_only = bd_a.render_bg(t, cycle_secs, apply_overlay=False).convert("RGBA")
-                        # Shift card-left <-> card-right by ~54% of frame width
-                        shift_total = int(round(width * 0.54))
-                        dir_sign = 1 if lay_a == "card-left" else -1
-                        off_a = int(round(dir_sign * shift_total * alpha))
-                        off_b = int(round(-dir_sign * shift_total * (1.0 - alpha)))
-                        ov_a = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-                        ov_a.alpha_composite(bd_a.card_overlay, dest=(off_a, 0))
-                        ov_b = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-                        ov_b.alpha_composite(bd_b.card_overlay, dest=(off_b, 0))
-                        bg_only.alpha_composite(Image.blend(ov_a, ov_b, alpha))
-                        cur_px = int(round(px_a + (px_b - px_a) * alpha))
-                        cur_py = int(round(py_a + (py_b - py_a) * alpha))
-                        frame_img = composite_lyrics(
-                            bg_only.convert("RGB"),
-                            layouts, t, cur_px, cur_py, pw_a, ph_a, fy_a,
-                            inactive_base_alpha=inactive_opacity,
-                        )
-                        frame_bytes = frame_img.tobytes()
-                    else:
-                        if use_gpu_render:
-                            t_a = composite_lyrics_gpu(
-                                bd_a.render_bg_gpu(t, cycle_secs),
-                                layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
-                                inactive_base_alpha=inactive_opacity,
-                            )
-                            t_b = composite_lyrics_gpu(
-                                bd_b.render_bg_gpu(t, cycle_secs),
-                                layouts, t, px_b, py_b, pw_b, ph_b, fy_b,
-                                inactive_base_alpha=inactive_opacity,
-                            )
-                            frame_bytes = (t_a * (1.0 - alpha) + t_b * alpha).clamp(0.0, 255.0).byte().cpu().numpy().tobytes()
-                        else:
-                            img_a = composite_lyrics(
-                                bd_a.render_bg(t, cycle_secs),
-                                layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
-                                inactive_base_alpha=inactive_opacity,
-                            )
-                            img_b = composite_lyrics(
-                                bd_b.render_bg(t, cycle_secs),
-                                layouts, t, px_b, py_b, pw_b, ph_b, fy_b,
-                                inactive_base_alpha=inactive_opacity,
-                            )
-                            frame_bytes = Image.blend(img_a, img_b, alpha).tobytes()
+                    bg_only_arr = bd_a.render_bg_arr(t, cycle_secs, apply_overlay=False)
+                    morphed_bg = _render_layout_transition(bg_only_arr, bd_a, bd_b, alpha)
+                    cur_px = int(round(px_a + (px_b - px_a) * alpha))
+                    cur_py = int(round(py_a + (py_b - py_a) * alpha))
+                    cur_pw = int(round(pw_a + (pw_b - pw_a) * alpha))
+                    cur_ph = int(round(ph_a + (ph_b - ph_a) * alpha))
+                    cur_fy = fy_a + (fy_b - fy_a) * alpha
+                    frame_arr = composite_lyrics_arr(
+                        morphed_bg,
+                        layouts, t, cur_px, cur_py, cur_pw, cur_ph, cur_fy,
+                        inactive_base_alpha=inactive_opacity,
+                    )
+                    frame_bytes = frame_arr.tobytes()
                 else:
                     if use_gpu_render:
                         frame_t = composite_lyrics_gpu(
