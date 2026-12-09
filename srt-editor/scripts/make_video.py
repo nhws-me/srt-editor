@@ -512,8 +512,20 @@ class AnimatedBackdrop:
                     draw.text((tx, ty), speaker, font=s_font, fill=(255, 255, 255, 175))
 
             self.card_overlay = overlay
+            ov_arr = np.asarray(overlay, dtype=np.float32)
+            nz_y, nz_x = np.where(ov_arr[..., 3] > 0.5)
+            if len(nz_y) > 0:
+                y1, y2 = int(nz_y.min()), int(nz_y.max()) + 1
+                x1, x2 = int(nz_x.min()), int(nz_x.max()) + 1
+                self.card_bbox: Optional[Tuple[int, int, int, int]] = (x1, y1, x2, y2)
+                self.card_rgb = ov_arr[y1:y2, x1:x2, :3].copy()
+                self.card_alpha = (ov_arr[y1:y2, x1:x2, 3:4] / 255.0).copy()
+            else:
+                self.card_bbox = None
+                self.card_rgb = None
+                self.card_alpha = None
 
-    def render_bg(self, t: float, cycle_secs: float = 45.0) -> Image.Image:
+    def render_bg_arr(self, t: float, cycle_secs: float = 45.0) -> np.ndarray:
         # Boost speed slightly like dhamma-player (playBoost = 1.2)
         ft = t * 1.2
         base, orb_colors = theme_at_time(self.theme, t, cycle_secs)
@@ -526,7 +538,6 @@ class AnimatedBackdrop:
             radius = orb["size"] * self.max_dim * breathe
 
             d = np.sqrt((self.xx - ox) ** 2 + (self.yy - oy) ** 2) / max(1.0, radius)
-            # Match 3-stop radial gradient: 0->alpha, 0.55->0.45*alpha, 1.0->0
             a = np.where(
                 d <= 0.55,
                 orb["alpha"] * (1.0 - 0.55 * (d / 0.55)),
@@ -535,33 +546,37 @@ class AnimatedBackdrop:
 
             orb_col = orb_colors[i][None, None, :]
             if orb["isShadow"]:
-                # source-over
                 canvas = canvas * (1.0 - a) + orb_col * a
             else:
-                # screen blend
                 src = orb_col * a
                 canvas = 255.0 - (255.0 - canvas) * (255.0 - src) / 255.0
 
-        # Apply vignette at low-res, then upscale fluid canvas to full resolution
         canvas = canvas * self.vig_mul
         small_img = Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8), mode="RGB")
         full_img = small_img.resize((self.width, self.height), Image.Resampling.BILINEAR)
         arr = np.asarray(full_img, dtype=np.int16) + self.grain
-        arr = np.clip(arr, 0, 255).astype(np.uint8)
+        np.clip(arr, 0, 255, out=arr)
+        out = arr.astype(np.uint8)
 
         if self.layout == "blend":
             y1, y2 = self.py, self.py + self.ph
             x1, x2 = self.px, self.px + self.pw
-            bg_patch = arr[y1:y2, x1:x2].astype(np.float32)
+            bg_patch = out[y1:y2, x1:x2].astype(np.float32)
             bg_luma = (0.299 * bg_patch[..., 0] + 0.587 * bg_patch[..., 1] + 0.114 * bg_patch[..., 2])[..., None]
             lum_patch = np.clip(bg_patch + (self.p_luma - bg_luma), 0.0, 255.0)
-            arr[y1:y2, x1:x2] = np.clip(bg_patch * (1.0 - self.p_alpha) + lum_patch * self.p_alpha, 0, 255).astype(np.uint8)
-            return Image.fromarray(arr, mode="RGB")
-        else:
-            bg_rgba = Image.fromarray(arr, mode="RGB").convert("RGBA")
-            if self.card_overlay is not None:
-                bg_rgba.alpha_composite(self.card_overlay)
-            return bg_rgba.convert("RGB")
+            out[y1:y2, x1:x2] = np.clip(bg_patch * (1.0 - self.p_alpha) + lum_patch * self.p_alpha, 0, 255).astype(np.uint8)
+        elif self.card_bbox is not None and self.card_rgb is not None and self.card_alpha is not None:
+            x1, y1, x2, y2 = self.card_bbox
+            patch = out[y1:y2, x1:x2].astype(np.float32)
+            out[y1:y2, x1:x2] = np.clip(
+                patch * (1.0 - self.card_alpha) + self.card_rgb * self.card_alpha,
+                0,
+                255,
+            ).astype(np.uint8)
+        return out
+
+    def render_bg(self, t: float, cycle_secs: float = 45.0) -> Image.Image:
+        return Image.fromarray(self.render_bg_arr(t, cycle_secs), mode="RGB")
 
 
 # ---------------------------------------------------------------------------
@@ -576,6 +591,11 @@ class RenderedCueLayout:
     height: int
     sprites: dict  # blur_level -> Image (RGBA)
     active_sprite: Image.Image  # scaled 1.045x for active line
+    sprite_np: dict  # blur_level -> (rgb_f32, alpha_f32)
+    active_rgb: np.ndarray
+    active_alpha: np.ndarray
+    active_x_min: int
+    active_x_max: int
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -675,8 +695,17 @@ def build_cue_layouts(
         active_sprite = Image.alpha_composite(glow_layer, soft_text)
 
         sprites = {}
+        sprite_np = {}
         for bl in blur_levels:
-            sprites[bl] = base_sprite.filter(ImageFilter.GaussianBlur(radius=bl))
+            bl_img = base_sprite.filter(ImageFilter.GaussianBlur(radius=bl))
+            sprites[bl] = bl_img
+            bl_arr = np.asarray(bl_img, dtype=np.float32)
+            sprite_np[bl] = (bl_arr[..., :3].copy(), (bl_arr[..., 3:4] / 255.0).copy())
+
+        act_arr = np.asarray(active_sprite, dtype=np.float32)
+        col_has_text = np.where(act_arr[..., 3].max(axis=0) > 10)[0]
+        x_min = int(col_has_text[0]) if len(col_has_text) > 0 else 0
+        x_max = int(col_has_text[-1]) if len(col_has_text) > 0 else 0
 
         y_center = cur_y + block_h / 2.0
         layouts.append(
@@ -687,6 +716,11 @@ def build_cue_layouts(
                 height=block_h,
                 sprites=sprites,
                 active_sprite=active_sprite,
+                sprite_np=sprite_np,
+                active_rgb=act_arr[..., :3].copy(),
+                active_alpha=(act_arr[..., 3:4] / 255.0).copy(),
+                active_x_min=x_min,
+                active_x_max=x_max,
             )
         )
         cur_y += block_h + cue_gap
@@ -789,6 +823,98 @@ def apply_karaoke_sweep(sprite: Image.Image, sweep_pct: float, wave: bool = True
     return Image.fromarray(arr.astype(np.uint8), mode="RGBA")
 
 
+def composite_lyrics_arr(
+    bg_arr: np.ndarray,
+    layouts: List[RenderedCueLayout],
+    t: float,
+    pane_x: int,
+    pane_y: int,
+    pane_w: int,
+    pane_h: int,
+    focus_y_offset: float,
+    inactive_base_alpha: float = 0.78,
+) -> np.ndarray:
+    active_idx, focus_idx, scroll_y, sweep_pct = compute_timeline_state(t, layouts)
+    target_screen_y = pane_h * focus_y_offset
+
+    for i, lay in enumerate(layouts):
+        if i == active_idx:
+            spr_h = lay.active_rgb.shape[0]
+            sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr_h / 2.0))
+            if sprite_top + spr_h <= 0 or sprite_top >= pane_h:
+                continue
+
+            rgb = lay.active_rgb
+            alp = lay.active_alpha
+            if lay.active_x_max > lay.active_x_min:
+                span = max(1, lay.active_x_max - lay.active_x_min)
+                xs = np.arange(lay.active_rgb.shape[1], dtype=np.float32)
+                pos = (xs - lay.active_x_min) / span
+                s0 = sweep_pct
+                s1 = sweep_pct + 0.08
+                mul = np.where(
+                    pos <= s0,
+                    1.0,
+                    np.where(pos >= s1, 0.42, 1.0 - 0.58 * (pos - s0) / 0.08),
+                )
+                taper = 1.0 if sweep_pct <= 0.78 else max(0.0, (1.0 - sweep_pct) / 0.22)
+                taper = taper * taper * (3.0 - 2.0 * taper)
+                wave_env = np.exp(-((pos - sweep_pct) / 0.075) ** 2) * taper
+                mul = mul * (1.0 + 0.28 * wave_env)
+                alp = np.clip(alp * mul[None, :, None], 0.0, 1.0)
+                shifts = np.round(wave_env * 5.0).astype(np.int32)
+                if shifts.max() > 0:
+                    rgb = rgb.copy()
+                    for s_val in np.unique(shifts):
+                        if s_val <= 0:
+                            continue
+                        cols = np.where(shifts == s_val)[0]
+                        rgb[: spr_h - s_val, cols, :] = rgb[s_val:spr_h, cols, :]
+                        rgb[spr_h - s_val :, cols, :] = 0.0
+                        alp[: spr_h - s_val, cols, :] = alp[s_val:spr_h, cols, :]
+                        alp[spr_h - s_val :, cols, :] = 0.0
+            eff_alpha = 1.0
+        else:
+            dist = abs(i - focus_idx)
+            alpha = max(inactive_base_alpha * 0.48, inactive_base_alpha - dist * 0.08)
+            blur = 1.3 if dist == 0 else (1.7 if dist == 1 else (2.2 if dist == 2 else (2.7 if dist == 3 else 3.2)))
+            rgb, alp = lay.sprite_np[blur]
+            spr_h = rgb.shape[0]
+            sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr_h / 2.0))
+            if sprite_top + spr_h <= 0 or sprite_top >= pane_h:
+                continue
+
+            center_y = sprite_top + spr_h / 2.0
+            if center_y < pane_h * 0.18:
+                alpha *= max(0.0, center_y / (pane_h * 0.18))
+            elif center_y > pane_h * 0.82:
+                alpha *= max(0.0, (pane_h - center_y) / (pane_h * 0.18))
+            if alpha <= 0.02:
+                continue
+            eff_alpha = alpha
+
+        src_y0 = max(0, -sprite_top)
+        src_y1 = min(spr_h, pane_h - sprite_top)
+        if src_y1 <= src_y0:
+            continue
+        dst_y0 = pane_y + sprite_top + src_y0
+        dst_y1 = pane_y + sprite_top + src_y1
+        dst_x0 = pane_x
+        dst_x1 = pane_x + min(pane_w, rgb.shape[1])
+        src_w = dst_x1 - dst_x0
+
+        a_slice = alp[src_y0:src_y1, :src_w, :] * eff_alpha
+        r_slice = rgb[src_y0:src_y1, :src_w, :]
+        dst_patch = bg_arr[dst_y0:dst_y1, dst_x0:dst_x1].astype(np.float32)
+        bg_arr[dst_y0:dst_y1, dst_x0:dst_x1] = np.clip(
+            dst_patch * (1.0 - a_slice) + r_slice * a_slice,
+            0,
+            255,
+        ).astype(np.uint8)
+
+    return bg_arr
+
+
 def composite_lyrics(
     bg_rgb: Image.Image,
     layouts: List[RenderedCueLayout],
@@ -800,53 +926,9 @@ def composite_lyrics(
     focus_y_offset: float,
     inactive_base_alpha: float = 0.78,
 ) -> Image.Image:
-    active_idx, focus_idx, scroll_y, sweep_pct = compute_timeline_state(t, layouts)
-
-    pane_img = bg_rgb.crop((pane_x, pane_y, pane_x + pane_w, pane_y + pane_h)).convert("RGBA")
-    target_screen_y = pane_h * focus_y_offset
-
-    for i, lay in enumerate(layouts):
-        if i == active_idx:
-            spr = apply_karaoke_sweep(lay.active_sprite, sweep_pct)
-            sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr.height / 2.0))
-        else:
-            dist = abs(i - focus_idx)
-            alpha = max(inactive_base_alpha * 0.48, inactive_base_alpha - dist * 0.08)
-            if dist == 0:
-                blur = 1.3
-            elif dist == 1:
-                blur = 1.7
-            elif dist == 2:
-                blur = 2.2
-            elif dist == 3:
-                blur = 2.7
-            else:
-                blur = 3.2
-
-            spr = lay.sprites[blur]
-            sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr.height / 2.0))
-
-            # Vertical edge fade matching .lyrics-scroll-area mask
-            center_y = sprite_top + spr.height / 2.0
-            if center_y < pane_h * 0.18:
-                alpha *= max(0.0, center_y / (pane_h * 0.18))
-            elif center_y > pane_h * 0.82:
-                alpha *= max(0.0, (pane_h - center_y) / (pane_h * 0.18))
-
-            if alpha <= 0.02:
-                continue
-
-            spr_arr = np.asarray(spr, dtype=np.float32).copy()
-            spr_arr[..., 3] *= alpha
-            spr = Image.fromarray(spr_arr.astype(np.uint8), mode="RGBA")
-
-        if sprite_top + spr.height < 0 or sprite_top > pane_h:
-            continue
-
-        pane_img.alpha_composite(spr, dest=(0, sprite_top))
-
-    bg_rgb.paste(pane_img.convert("RGB"), (pane_x, pane_y))
-    return bg_rgb
+    arr = np.asarray(bg_rgb, dtype=np.uint8).copy()
+    composite_lyrics_arr(arr, layouts, t, pane_x, pane_y, pane_w, pane_h, focus_y_offset, inactive_base_alpha)
+    return Image.fromarray(arr, mode="RGB")
 
 
 # ---------------------------------------------------------------------------
@@ -1051,21 +1133,24 @@ def generate_video(
                             inactive_base_alpha=inactive_opacity,
                         )
                         frame_img = Image.blend(img_a, img_b, alpha)
+                    frame_bytes = frame_img.tobytes()
                 else:
-                    frame_img = composite_lyrics(
-                        bd_a.render_bg(t, cycle_secs),
+                    frame_arr = composite_lyrics_arr(
+                        bd_a.render_bg_arr(t, cycle_secs),
                         layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
                         inactive_base_alpha=inactive_opacity,
                     )
+                    frame_bytes = frame_arr.tobytes()
             else:
                 _, bd, px, py, pw, ph, fy = slots[0]
-                frame_img = composite_lyrics(
-                    bd.render_bg(t, cycle_secs),
+                frame_arr = composite_lyrics_arr(
+                    bd.render_bg_arr(t, cycle_secs),
                     layouts, t, px, py, pw, ph, fy,
                     inactive_base_alpha=inactive_opacity,
                 )
+                frame_bytes = frame_arr.tobytes()
 
-            proc.stdin.write(frame_img.tobytes())
+            proc.stdin.write(frame_bytes)
 
             if (f_idx + 1) % (fps * 5) == 0 or f_idx + 1 == total_frames:
                 pct = (f_idx + 1) * 100.0 / total_frames
