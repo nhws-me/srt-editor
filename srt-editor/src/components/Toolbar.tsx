@@ -1,21 +1,19 @@
 import { lazy, Suspense, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  AudioWaveform,
   Captions,
   Columns2,
-  Database,
   FileVideo,
-  FolderClock,
-  Languages,
-  Loader2,
   Info,
+  Loader2,
   Moon,
+  PanelRight,
   PanelTop,
   Settings as SettingsIcon,
   Sparkles,
   Square,
   Sun,
-  XCircle,
 } from "lucide-react";
 import { useAppStore } from "../state/store";
 import { toast } from "../state/toasts";
@@ -24,11 +22,8 @@ import { resolveTheme } from "../lib/theme";
 import { openPath } from "../state/openFiles";
 import { generateBlocks } from "../lib/pipeline/generate";
 import { cancelAcp } from "../lib/transcribe/acp";
-import { translateBlocks } from "../lib/translate/run";
 import { AUDIO_EXT, VIDEO_EXT } from "../lib/media/kind";
 import { APP_VERSION } from "../lib/version";
-import { ProjectsDialog } from "./ProjectsDialog";
-import { BatchDialog } from "./BatchDialog";
 import { ExportMenu } from "./ExportMenu";
 import { AboutDialog } from "./AboutDialog";
 import { OpProgress } from "./OpProgress";
@@ -43,8 +38,6 @@ export function Toolbar() {
   const store = useAppStore();
   const t = useT();
   const [showSettings, setShowSettings] = useState(false);
-  const [showProjects, setShowProjects] = useState(false);
-  const [showBatch, setShowBatch] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
 
   const pickMedia = async () => {
@@ -92,53 +85,6 @@ export function Toolbar() {
     }
   };
 
-  const translate = async (retranslateAll = false) => {
-    if (store.translating || store.blocks.length === 0) return;
-    if (store.settings.translation.targets.length === 0) {
-      store.appendLog(t("log.noTranslationTargets"), "err");
-      setShowSettings(true);
-      return;
-    }
-    store.setTranslating(true);
-    store.setTranslateProgress(null);
-    try {
-      await translateBlocks(
-        store.blocks,
-        store.settings.translation,
-        {
-          log: store.appendLog,
-          progress: (done, total) => store.setTranslateProgress({ done, total }),
-          // Results are written straight to the store, so the lines under each
-          // block fill in while the remaining batches are still running.
-          apply: store.applyTranslationBatch,
-          // Read from the store, not from a captured value, so pressing Stop
-          // during the run is seen by the next batch.
-          shouldStop: () => useAppStore.getState().translateStopRequested,
-        },
-        { retranslateAll },
-      );
-      toast.ok(
-        useAppStore.getState().translateStopRequested
-          ? t("toast.translateStopped")
-          : t("toast.translateDone"),
-      );
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      store.appendLog(`Translation failed: ${message}`, "err");
-      toast.err(t("toast.translateFailed", { error: message }));
-    } finally {
-      store.setTranslating(false);
-      store.setTranslateProgress(null);
-    }
-  };
-
-  const closeWorkspace = () => {
-    if (!store.mediaPath && store.blocks.length === 0) return;
-    if (!window.confirm(t("close.confirm"))) return;
-    store.closeWorkspace();
-    store.appendLog(t("log.workspaceClosed"), "ok");
-  };
-
   const busy = store.generating || store.translating;
 
   return (
@@ -171,38 +117,6 @@ export function Toolbar() {
             : t("toolbar.working")
           : t("toolbar.generate")}
       </button>
-      <button
-        onClick={() => translate()}
-        disabled={store.blocks.length === 0 || busy}
-        title={t("toolbar.translateHint")}
-      >
-        {store.translating ? (
-          <Loader2 size={14} className="spin" />
-        ) : (
-          <Languages size={14} />
-        )}
-        {store.translating
-          ? store.translateProgress
-            ? t("toolbar.translating", {
-                done: store.translateProgress.done,
-                total: store.translateProgress.total,
-              })
-            : t("toolbar.working")
-          : t("toolbar.translate")}
-      </button>
-      {store.translating && (
-        <button
-          className="danger"
-          onClick={store.requestStopTranslation}
-          disabled={store.translateStopRequested}
-          title={t("toolbar.stopHint")}
-        >
-          <Square size={13} />
-          {store.translateStopRequested
-            ? t("toolbar.stopping")
-            : t("toolbar.stop")}
-        </button>
-      )}
       {store.generating && store.settings.transcription.provider === "acp" && (
         <button
           className="danger"
@@ -217,24 +131,23 @@ export function Toolbar() {
         <Captions size={14} /> {t("toolbar.openSrt")}
       </button>
       <ExportMenu />
-      <button onClick={() => setShowProjects(true)} title={t("toolbar.projectsHint")}>
-        <Database size={14} /> {t("toolbar.projects")}
-      </button>
-      <button onClick={() => setShowBatch(true)} disabled={busy} title={t("toolbar.batchHint")}>
-        <FolderClock size={14} /> {t("toolbar.batch")}
+      <span className="spacer" />
+      <button
+        className={store.settings.showWaveform ? "icon-only active-toggle" : "icon-only"}
+        title={t("toolbar.toggleWaveformHint")}
+        aria-label={t("toolbar.toggleWaveformHint")}
+        onClick={() => store.setShowWaveform(!store.settings.showWaveform)}
+      >
+        <AudioWaveform size={14} />
       </button>
       <button
-        onClick={closeWorkspace}
-        disabled={!store.mediaPath && store.blocks.length === 0}
-        title={t("toolbar.closeHint")}
+        className={store.settings.showProcessPanel ? "icon-only active-toggle" : "icon-only"}
+        title={t("toolbar.toggleProcessHint")}
+        aria-label={t("toolbar.toggleProcessHint")}
+        onClick={() => store.setShowProcessPanel(!store.settings.showProcessPanel)}
       >
-        <XCircle size={14} /> {t("toolbar.close")}
+        <PanelRight size={14} />
       </button>
-      <span className="project-badge muted" title={t("toolbar.openProject")}>
-        {store.projectName}
-        {store.projectId ? ` · #${store.projectId}` : ` · ${t("toolbar.unsaved")}`}
-      </span>
-      <span className="spacer" />
       <button
         className="icon-only"
         title={t("toolbar.layoutHint")}
@@ -295,8 +208,6 @@ export function Toolbar() {
           <SettingsDialog onClose={() => setShowSettings(false)} />
         </Suspense>
       )}
-      {showProjects && <ProjectsDialog onClose={() => setShowProjects(false)} />}
-      {showBatch && <BatchDialog onClose={() => setShowBatch(false)} />}
       {showAbout && <AboutDialog onClose={() => setShowAbout(false)} />}
     </header>
   );

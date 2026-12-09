@@ -11,6 +11,7 @@ Rules for all agents:
 - [ ] **T-027** — Extracted WAV chunks are written to a timestamped dir under the system temp dir and never removed — every run leaks the whole audio track. Clean up after generation, or purge old `srt-editor/*` dirs at startup _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
 
 ## Pending
+- [ ] **T-066** — Ambient Video Maker style controls in UI (`make_video.py`): expose font picker (`Sarabun` / `IBM Plex Sans Thai`), font size (`72 px`, active `1.045×`), active opacity (`0.72`) & glow (`0.38` / `10 px`), blur (`1.3 px` active, `1.3–3.2 px` inactive), portrait blend opacity (`0.85` / `0.82`) & contrast (`1.10×`), spacing (`12 px` line / `50–52 px` cue gap), scroll speed (`0.42 s`), wave lift (`5 px`), film grain (`4.0`), and FPS (`30`)
 - [ ] **T-062** — Auto-resolve token pricing from selected model & provider (using verified rates + `thoughtsTokenCount`) and update the budget/pricing UI so users don't have to enter rates manually
 - [ ] **T-063** — Forced Alignment: import existing `.txt` transcript + audio/video to align timestamps and generate `.srt` locally (via `faster-whisper` GPU or Whisper endpoint, 0 API tokens)
 - [ ] **T-011** — Bundle ffmpeg as Tauri sidecar binary so users don't need system ffmpeg
@@ -40,6 +41,9 @@ Rules for all agents:
 - [ ] **T-038** — Resizable height for the player in the `top` layout (only width is resizable today)
 
 ## Done
+- [x] **T-065** — Ambient Video Maker integration: bundled `scripts/make_video.py` + Thai fonts (`Sarabun`, `IBMPlexSansThai`), Rust `check_ambient_python` & `render_ambient_video` commands with live progress, and `AmbientVideoDialog` UI (`src/components/AmbientVideoDialog.tsx`, `src-tauri/src/ambient.rs`) _(antigravity, 2026-12-09)_
+- [x] **T-064** — Sermon-Transcriber integration: Windows `nvidia/*/bin` CUDA DLL auto-discovery & `BatchedInferencePipeline` GPU profiles in `align.rs`/`AlignDialog`, plus block selection checkboxes and `export_audio_clips` (`src/lib/audio/clips.ts`, `src-tauri/src/clips.rs`, `src/components/ClipsDialog.tsx`) _(antigravity, 2026-12-09)_
+- [x] **T-063** — Forced Alignment: import existing `.txt` transcript + audio/video to align timestamps and generate `.srt` locally via `faster-whisper` (Python/CUDA/CPU) or local Whisper HTTP endpoint (`/audio/transcriptions`), using 0 API tokens (`src/lib/align/`, `src-tauri/src/align.rs`, `src/components/AlignDialog.tsx`) _(antigravity, 2026-12-09)_
 - [x] **T-012** — Undo/redo across the whole block list: snapshot stack in `src/lib/history/stack.ts`, every store edit records a labelled step, keystroke/nudge runs coalesce, no-op edits record nothing, ⌘Z/⇧⌘Z/Ctrl+Y plus two toolbar arrows. Replaces the one-step bulk-edit undo _(claude-code, 2026-07-25)_
 - [x] **T-060** — Waveform wheel zoom was unreachable on Windows (WebView2 takes Ctrl+scroll for its page zoom): a plain scroll now zooms, Shift/horizontal scroll pans, line- and page-mode deltas are scaled, and ⌘/Ctrl with `+`/`−`/`0` zooms from the keyboard (`src/lib/waveform/zoom.ts`) _(claude-code, 2026-07-25)_
 - [x] **T-047** — Export menu: original, per-language, original+translation stacked, or every language into a folder; file names from a Settings prefix + `{media}/{project}/{lang}/{date}` pattern with a live preview _(claude-code, 2026-07-22)_

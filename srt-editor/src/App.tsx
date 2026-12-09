@@ -15,7 +15,9 @@ import { Toolbar } from "./components/Toolbar";
 import { PlayerPane } from "./components/PlayerPane";
 import { ProcessPanel } from "./components/ProcessPanel";
 import { BlockList } from "./components/BlockList";
-import { CaptionStudio } from "./components/CaptionStudio";
+import { AlignPanel } from "./components/AlignPanel";
+import { AudioClipsTab } from "./components/AudioClipsTab";
+import { VideoTab } from "./components/VideoTab";
 import { FindReplaceBar } from "./components/FindReplaceBar";
 import { TimingDialog } from "./components/TimingDialog";
 import { Splitter } from "./components/Splitter";
@@ -32,6 +34,7 @@ function App() {
   const theme = useAppStore((s) => s.settings.theme);
   const sidebarWidth = useAppStore((s) => s.settings.sidebarWidth);
   const processWidth = useAppStore((s) => s.settings.processWidth);
+  const showProcessPanel = useAppStore((s) => s.settings.showProcessPanel);
   const mediaHeight = useAppStore((s) => s.settings.mediaHeight);
   const mediaUrl = useAppStore((s) => s.mediaUrl);
   const workspaceTab = useAppStore((s) => s.workspaceTab);
@@ -201,15 +204,23 @@ function App() {
               className={workspaceTab === "blocks" ? "tab current" : "tab"}
               onClick={() => setWorkspaceTab("blocks")}
             >
-              {t("workspace.blocks")}
+              {t("workspace.subtitles")}
             </button>
             <button
               role="tab"
-              aria-selected={workspaceTab === "captions"}
-              className={workspaceTab === "captions" ? "tab current" : "tab"}
-              onClick={() => setWorkspaceTab("captions")}
+              aria-selected={workspaceTab === "audio"}
+              className={workspaceTab === "audio" ? "tab current" : "tab"}
+              onClick={() => setWorkspaceTab("audio")}
             >
-              {t("workspace.captions")}
+              {t("workspace.audio")}
+            </button>
+            <button
+              role="tab"
+              aria-selected={workspaceTab === "video"}
+              className={workspaceTab === "video" ? "tab current" : "tab"}
+              onClick={() => setWorkspaceTab("video")}
+            >
+              {t("workspace.video")}
             </button>
             <span className="spacer" />
             <button
@@ -263,20 +274,33 @@ function App() {
           {showFind && workspaceTab === "blocks" && (
             <FindReplaceBar onClose={() => setShowFind(false)} />
           )}
-          {workspaceTab === "blocks" ? <BlockList /> : <CaptionStudio />}
+          {workspaceTab === "blocks" ? (
+            <>
+              <AlignPanel />
+              <BlockList />
+            </>
+          ) : workspaceTab === "audio" ? (
+            <AudioClipsTab />
+          ) : (
+            <VideoTab />
+          )}
         </div>
-        <Splitter
-          className="splitter-process"
-          cssVar="--process-w"
-          width={processWidth}
-          min={180}
-          max={720}
-          defaultWidth={DEFAULT_SETTINGS.processWidth}
-          direction={-1}
-          title="Process log width"
-          onCommit={(px) => setPaneWidth("processWidth", px)}
-        />
-        <ProcessPanel />
+        {showProcessPanel && (
+          <>
+            <Splitter
+              className="splitter-process"
+              cssVar="--process-w"
+              width={processWidth}
+              min={180}
+              max={720}
+              defaultWidth={DEFAULT_SETTINGS.processWidth}
+              direction={-1}
+              title="Process log width"
+              onCommit={(px) => setPaneWidth("processWidth", px)}
+            />
+            <ProcessPanel />
+          </>
+        )}
       </div>
       {showTiming && <TimingDialog onClose={() => setShowTiming(false)} />}
       {dragging && <div className="drop-overlay">{t("player.drop")}</div>}

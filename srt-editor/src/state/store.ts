@@ -35,6 +35,17 @@ import {
   DEFAULT_BATCH_OPTIONS,
   type BatchOptions,
 } from "../lib/batch/queue";
+import {
+  DEFAULT_ALIGNMENT,
+  type AlignmentSettings,
+} from "../lib/align/types";
+import {
+  DEFAULT_LONG_STYLE,
+  DEFAULT_SHORT_STYLE,
+  type AmbientFontId,
+  type AmbientStyleConfig,
+} from "../lib/ambient/types";
+import type { BatchVideoItem } from "../lib/ambient/batch";
 import type { ModelProfile } from "../lib/profiles";
 import {
   DEFAULT_CAPTION_LAYERS,
@@ -94,6 +105,12 @@ export interface Settings {
   budget: BudgetSettings;
   /** Default options for the Batch Queue dialog. */
   batchOptions: BatchOptions;
+  /** Local forced-alignment settings (faster-whisper / Whisper HTTP). */
+  alignment: AlignmentSettings;
+  /** Show or hide the audio waveform in PlayerPane. */
+  showWaveform: boolean;
+  /** Show or hide the right-side Process log panel. */
+  showProcessPanel: boolean;
 }
 
 const SETTINGS_KEY = "srt-editor.settings";
@@ -115,6 +132,9 @@ export const DEFAULT_SETTINGS: Settings = {
   captionLayers: DEFAULT_CAPTION_LAYERS,
   budget: DEFAULT_BUDGET,
   batchOptions: DEFAULT_BATCH_OPTIONS,
+  alignment: DEFAULT_ALIGNMENT,
+  showWaveform: true,
+  showProcessPanel: true,
 };
 
 /** First run follows the OS language when the app is available in it. */
@@ -168,6 +188,7 @@ export function mergeSettings(
       },
     },
     batchOptions: { ...base.batchOptions, ...(current.batchOptions ?? {}) },
+    alignment: { ...base.alignment, ...(current.alignment ?? {}) },
   };
   // A stored snapshot could carry anything; the attribute ends up on <html>.
   if (!isThemeMode(merged.theme)) merged.theme = base.theme;
@@ -207,17 +228,48 @@ export type MediaKind = "video" | "audio";
  */
 export type BlockHistory = History<SubtitleBlock[], TKey>;
 
-/** Which view fills the block-list zone. */
-export type WorkspaceTab = "blocks" | "captions";
+/** Which view fills the workspace zone: 1. Subtitles, 2. Audio Clips, 3. Video. */
+export type WorkspaceTab = "blocks" | "audio" | "video";
 
 interface AppState {
   mediaPath: string | null;
   mediaUrl: string | null;
   mediaKind: MediaKind;
   blocks: SubtitleBlock[];
+  selectedBlockIds: string[];
   log: LogEntry[];
   generating: boolean;
   progress: { done: number; total: number } | null;
+  alignTranscript: string;
+  alignRunning: boolean;
+  alignProgress: { pct: number; label: string } | null;
+  videoAudioPath: string;
+  videoSrtPath: string;
+  videoPhotoPath: string;
+  videoUse16x9: boolean;
+  videoUse1x1: boolean;
+  videoLayouts16x9: string[];
+  videoLayouts1x1: string[];
+  videoThemes16x9: string[];
+  videoThemes1x1: string[];
+  videoStyle16x9: AmbientStyleConfig;
+  videoStyle1x1: AmbientStyleConfig;
+  videoFont: AmbientFontId;
+  videoCycleSecs: number;
+  videoEncoder: "auto" | "nvenc" | "cpu";
+  videoTitle: string;
+  videoSpeaker: string;
+  videoOutDir: string;
+  videoOutName: string;
+  videoNotifySound: boolean;
+  videoFps: number;
+  videoRunning: boolean;
+  videoStopping: boolean;
+  videoStopRequested: boolean;
+  videoProgress: { pct: number; label: string } | null;
+  videoBatchItems: BatchVideoItem[];
+  videoBatchPhotoSingle: string;
+  videoBatchPhotoPool: string[];
   translating: boolean;
   translateProgress: { done: number; total: number } | null;
   workspaceTab: WorkspaceTab;
@@ -242,6 +294,43 @@ interface AppState {
   appendLog: (message: string, status?: LogStatus) => void;
   setGenerating: (v: boolean) => void;
   setProgress: (p: { done: number; total: number } | null) => void;
+  setAlignTranscript: (text: string) => void;
+  setAlignRunning: (v: boolean) => void;
+  setAlignProgress: (p: { pct: number; label: string } | null) => void;
+  setVideoField: (
+    patch: Partial<
+      Pick<
+        AppState,
+        | "videoAudioPath"
+        | "videoSrtPath"
+        | "videoPhotoPath"
+        | "videoUse16x9"
+        | "videoUse1x1"
+        | "videoLayouts16x9"
+        | "videoLayouts1x1"
+        | "videoThemes16x9"
+        | "videoThemes1x1"
+        | "videoStyle16x9"
+        | "videoStyle1x1"
+        | "videoFont"
+        | "videoCycleSecs"
+        | "videoEncoder"
+        | "videoTitle"
+        | "videoSpeaker"
+        | "videoOutDir"
+        | "videoOutName"
+        | "videoNotifySound"
+        | "videoFps"
+        | "videoRunning"
+        | "videoStopping"
+        | "videoStopRequested"
+        | "videoProgress"
+        | "videoBatchItems"
+        | "videoBatchPhotoSingle"
+        | "videoBatchPhotoPool"
+      >
+    >,
+  ) => void;
   setTranslating: (v: boolean) => void;
   setTranslateProgress: (p: { done: number; total: number } | null) => void;
   setWorkspaceTab: (tab: WorkspaceTab) => void;
@@ -255,6 +344,9 @@ interface AppState {
   requestStopTranslation: () => void;
   setCurrentTime: (t: number) => void;
   setBlocks: (blocks: SubtitleBlock[]) => void;
+  toggleBlockSelected: (id: string) => void;
+  selectAllBlocks: () => void;
+  clearBlockSelection: () => void;
   editText: (id: string, text: string) => void;
   editTranslation: (id: string, lang: string, text: string) => void;
   applyTranslationBatch: (
@@ -276,6 +368,8 @@ interface AppState {
   saveSettings: (s: Settings) => void;
   setLayout: (layout: Layout) => void;
   setTheme: (theme: ThemeMode) => void;
+  setShowWaveform: (v: boolean) => void;
+  setShowProcessPanel: (v: boolean) => void;
   setPaneWidth: (
     pane: "sidebarWidth" | "processWidth" | "mediaHeight",
     px: number,
@@ -311,9 +405,40 @@ export const useAppStore = create<AppState>((set) => ({
   mediaUrl: null,
   mediaKind: "video",
   blocks: [],
+  selectedBlockIds: [],
   log: [],
   generating: false,
   progress: null,
+  alignTranscript: "",
+  alignRunning: false,
+  alignProgress: null,
+  videoAudioPath: "",
+  videoSrtPath: "",
+  videoPhotoPath: "",
+  videoUse16x9: true,
+  videoUse1x1: false,
+  videoLayouts16x9: ["blend"],
+  videoLayouts1x1: ["blend"],
+  videoThemes16x9: ["auto"],
+  videoThemes1x1: ["auto"],
+  videoStyle16x9: DEFAULT_LONG_STYLE,
+  videoStyle1x1: DEFAULT_SHORT_STYLE,
+  videoFont: "sarabun",
+  videoCycleSecs: 45,
+  videoEncoder: "auto",
+  videoTitle: "",
+  videoSpeaker: "",
+  videoOutDir: "",
+  videoOutName: "",
+  videoNotifySound: true,
+  videoFps: 30,
+  videoRunning: false,
+  videoStopping: false,
+  videoStopRequested: false,
+  videoProgress: null,
+  videoBatchItems: [],
+  videoBatchPhotoSingle: "",
+  videoBatchPhotoPool: [],
   translating: false,
   translateProgress: null,
   workspaceTab: "blocks",
@@ -350,6 +475,10 @@ export const useAppStore = create<AppState>((set) => ({
     })),
   setGenerating: (generating) => set({ generating }),
   setProgress: (progress) => set({ progress }),
+  setAlignTranscript: (alignTranscript) => set({ alignTranscript }),
+  setAlignRunning: (alignRunning) => set({ alignRunning }),
+  setAlignProgress: (alignProgress) => set({ alignProgress }),
+  setVideoField: (patch) => set(patch),
   // Starting a run clears any stop left over from the previous one.
   setTranslating: (translating) =>
     set(translating ? { translating, translateStopRequested: false } : { translating }),
@@ -413,7 +542,20 @@ export const useAppStore = create<AppState>((set) => ({
   // A fresh list (open, generate) belongs to another document: nothing before
   // it is worth stepping back into.
   setBlocks: (blocks) =>
-    set({ blocks, history: emptyHistory<SubtitleBlock[], TKey>() }),
+    set({
+      blocks,
+      selectedBlockIds: [],
+      history: emptyHistory<SubtitleBlock[], TKey>(),
+    }),
+  toggleBlockSelected: (id) =>
+    set((s) => ({
+      selectedBlockIds: s.selectedBlockIds.includes(id)
+        ? s.selectedBlockIds.filter((x) => x !== id)
+        : [...s.selectedBlockIds, id],
+    })),
+  selectAllBlocks: () =>
+    set((s) => ({ selectedBlockIds: s.blocks.map((b) => b.id) })),
+  clearBlockSelection: () => set({ selectedBlockIds: [] }),
   applyBulkEdit: (blocks, label = "history.bulk") =>
     set((s) => edit(s, blocks, label)),
   undo: () =>
@@ -480,6 +622,18 @@ export const useAppStore = create<AppState>((set) => ({
   setTheme: (theme) =>
     set((s) => {
       const settings = { ...s.settings, theme };
+      persistSettings(settings);
+      return { settings };
+    }),
+  setShowWaveform: (showWaveform) =>
+    set((s) => {
+      const settings = { ...s.settings, showWaveform };
+      persistSettings(settings);
+      return { settings };
+    }),
+  setShowProcessPanel: (showProcessPanel) =>
+    set((s) => {
+      const settings = { ...s.settings, showProcessPanel };
       persistSettings(settings);
       return { settings };
     }),

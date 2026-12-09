@@ -125,6 +125,159 @@ pub fn scan_media_folder(folder: String, recursive: bool) -> Result<Vec<ScannedM
     Ok(items)
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnmatchedTxt {
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AlignFolderScan {
+    pub media: Vec<ScannedMedia>,
+    pub unmatched_txts: Vec<UnmatchedTxt>,
+}
+
+fn collect_txt_paths(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("cannot read folder {}: {e}", dir.display()))?;
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if path.is_dir() {
+            if recursive {
+                collect_txt_paths(&path, true, out)?;
+            }
+        } else if path.is_file() {
+            let is_txt = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("txt"))
+                .unwrap_or(false);
+            if is_txt {
+                out.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn scan_align_folder(folder: String, recursive: bool) -> Result<AlignFolderScan, String> {
+    let media = scan_media_folder(folder.clone(), recursive)?;
+    let root = Path::new(&folder);
+    let mut txt_paths = Vec::new();
+    collect_txt_paths(root, recursive, &mut txt_paths)?;
+    txt_paths.sort();
+
+    let matched_set: std::collections::HashSet<String> = media
+        .iter()
+        .filter(|m| m.has_txt)
+        .map(|m| m.txt_path.to_lowercase())
+        .collect();
+
+    let unmatched_txts = txt_paths
+        .into_iter()
+        .filter(|p| !matched_set.contains(&p.to_string_lossy().to_lowercase()))
+        .map(|p| UnmatchedTxt {
+            name: p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: p.to_string_lossy().into_owned(),
+        })
+        .collect();
+
+    Ok(AlignFolderScan {
+        media,
+        unmatched_txts,
+    })
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoFolderScan {
+    pub media: Vec<ScannedMedia>,
+    pub unmatched_srts: Vec<UnmatchedTxt>,
+}
+
+fn collect_ext_paths(
+    dir: &Path,
+    recursive: bool,
+    exts: &[&str],
+    out: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("cannot read folder {}: {e}", dir.display()))?;
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if path.is_dir() {
+            if recursive {
+                collect_ext_paths(&path, true, exts, out)?;
+            }
+        } else if path.is_file() {
+            let matched = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|ext| exts.iter().any(|x| ext.eq_ignore_ascii_case(x)))
+                .unwrap_or(false);
+            if matched {
+                out.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn scan_video_folder(folder: String, recursive: bool) -> Result<VideoFolderScan, String> {
+    let media = scan_media_folder(folder.clone(), recursive)?;
+    let root = Path::new(&folder);
+    let mut srt_paths = Vec::new();
+    collect_ext_paths(root, recursive, &["srt"], &mut srt_paths)?;
+    srt_paths.sort();
+
+    let matched_set: std::collections::HashSet<String> = media
+        .iter()
+        .filter(|m| m.has_srt)
+        .map(|m| m.srt_path.to_lowercase())
+        .collect();
+
+    let unmatched_srts = srt_paths
+        .into_iter()
+        .filter(|p| !matched_set.contains(&p.to_string_lossy().to_lowercase()))
+        .map(|p| UnmatchedTxt {
+            name: p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: p.to_string_lossy().into_owned(),
+        })
+        .collect();
+
+    Ok(VideoFolderScan {
+        media,
+        unmatched_srts,
+    })
+}
+
+#[tauri::command]
+pub fn list_photos_in_folder(folder: String) -> Result<Vec<String>, String> {
+    let root = Path::new(&folder);
+    if !root.is_dir() {
+        return Err(format!("not a folder: {folder}"));
+    }
+    let mut photos = Vec::new();
+    collect_ext_paths(root, false, &["jpg", "jpeg", "png", "webp"], &mut photos)?;
+    photos.sort();
+    Ok(photos
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +310,31 @@ mod tests {
         assert_eq!(deep[1].name, "ep02.m4a");
         assert!(!deep[1].has_srt);
         assert!(deep[1].has_txt);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_align_folder_reports_unmatched_txts() {
+        let dir = std::env::temp_dir().join(format!(
+            "srt-editor-align-scan-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ep01.mp3"), b"a").unwrap();
+        std::fs::write(dir.join("ep01.txt"), b"t1").unwrap();
+        std::fs::write(dir.join("ep02.mp3"), b"b").unwrap();
+        std::fs::write(dir.join("ep02_typo.txt"), b"t2").unwrap();
+
+        let res = scan_align_folder(dir.to_string_lossy().into_owned(), false).unwrap();
+        assert_eq!(res.media.len(), 2);
+        assert!(res.media[0].has_txt);
+        assert!(!res.media[1].has_txt);
+        assert_eq!(res.unmatched_txts.len(), 1);
+        assert_eq!(res.unmatched_txts[0].name, "ep02_typo.txt");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -33,6 +33,8 @@ export function BlockItem({ block, index, isFirst, isLast, isActive }: Props) {
   const cutAtCaret = useAppStore((s) => s.cutAtCaret);
   const setTimes = useAppStore((s) => s.setTimes);
   const remove = useAppStore((s) => s.remove);
+  const selected = useAppStore((s) => s.selectedBlockIds.includes(block.id));
+  const toggleBlockSelected = useAppStore((s) => s.toggleBlockSelected);
   const showTranslations = useAppStore((s) => s.settings.showTranslations);
   const targets = useAppStore((s) => s.settings.translation.targets);
   const t = useT();
@@ -112,6 +114,13 @@ export function BlockItem({ block, index, isFirst, isLast, isActive }: Props) {
   return (
     <div className={isActive ? "block active" : "block"}>
       <div className="block-head">
+        <input
+          type="checkbox"
+          className="block-select"
+          checked={selected}
+          onChange={() => toggleBlockSelected(block.id)}
+          title={t("blocks.selectForClips")}
+        />
         <button
           className="block-index"
           title={t("blocks.seek")}

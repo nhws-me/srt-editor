@@ -1,6 +1,9 @@
 pub mod acp;
+pub mod align;
+pub mod ambient;
 pub mod audio;
 pub mod batch;
+pub mod clips;
 mod db;
 pub mod export;
 mod files;
@@ -31,8 +34,12 @@ pub fn run() {
             audio::cleanup_chunk_dir,
             audio::waveform_peaks,
             batch::scan_media_folder,
+            batch::scan_align_folder,
+            batch::scan_video_folder,
+            batch::list_photos_in_folder,
             batch::onedrive_free_space,
             batch::is_cloud_only,
+            clips::export_audio_clips,
             export::export_captioned_video,
             export::font_metric_ratios,
             gemini::transcribe_chunk,
@@ -41,6 +48,12 @@ pub fn run() {
             acp::acp_ping_agent,
             acp::acp_transcribe_chunk,
             acp::acp_cancel,
+            align::check_faster_whisper,
+            align::align_whisper_local,
+            align::align_whisper_http,
+            ambient::check_ambient_python,
+            ambient::render_ambient_video,
+            ambient::cancel_ambient_video,
             translate::translate_chat,
             translate::list_models,
             files::save_text_file,

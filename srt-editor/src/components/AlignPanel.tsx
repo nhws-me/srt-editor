@@ -1,0 +1,442 @@
+import { useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  FolderOpen,
+  Loader2,
+  Play,
+  Sparkles,
+  XCircle,
+} from "lucide-react";
+import { useAppStore } from "../state/store";
+import { useT } from "../state/useT";
+import { toast } from "../state/toasts";
+import { readTextFile } from "../lib/audio/tauri";
+import { parseTranscriptLines } from "../lib/align/align";
+import {
+  applyGlossaryReplacements,
+  parseGlossary,
+} from "../lib/align/glossary";
+import { checkFasterWhisper } from "../lib/align/client";
+import { playAlignNotificationSound } from "../lib/align/notify";
+import {
+  GPU_PROFILES,
+  matchGpuProfile,
+  THAI_DHAMMA_PRESET,
+  type AlignBackend,
+  type AlignmentSettings,
+} from "../lib/align/types";
+import { runForcedAlignment } from "../lib/pipeline/align";
+import { BatchAlignDialog } from "./BatchAlignDialog";
+
+export function AlignPanel() {
+  const mediaPath = useAppStore((s) => s.mediaPath);
+  const settings = useAppStore((s) => s.settings);
+  const saveSettings = useAppStore((s) => s.saveSettings);
+  const setBlocks = useAppStore((s) => s.setBlocks);
+  const setGenerating = useAppStore((s) => s.setGenerating);
+  const appendLog = useAppStore((s) => s.appendLog);
+  const transcript = useAppStore((s) => s.alignTranscript);
+  const setTranscript = useAppStore((s) => s.setAlignTranscript);
+  const running = useAppStore((s) => s.alignRunning);
+  const setRunning = useAppStore((s) => s.setAlignRunning);
+  const progress = useAppStore((s) => s.alignProgress);
+  const setProgress = useAppStore((s) => s.setAlignProgress);
+  const t = useT();
+
+  const [expanded, setExpanded] = useState(true);
+  const [showBatchAlign, setShowBatchAlign] = useState(false);
+  const [showGlossary, setShowGlossary] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [alignSettings, setAlignSettings] = useState<AlignmentSettings>(
+    settings.alignment,
+  );
+  const [checking, setChecking] = useState(false);
+  const [checkMsg, setCheckMsg] = useState<{ ok: boolean; text: string } | null>(
+    null,
+  );
+
+  const maxChars = alignSettings.maxCharsPerCue ?? 70;
+  const linesCount = parseTranscriptLines(transcript, maxChars).length;
+  const currentProfile = matchGpuProfile(alignSettings);
+
+  const updateAlign = (patch: Partial<AlignmentSettings>) => {
+    setAlignSettings((prev) => ({ ...prev, ...patch }));
+  };
+
+  const applyGlossaryNow = () => {
+    const { rules } = parseGlossary(alignSettings.glossary ?? "");
+    if (rules.length === 0 || !transcript) return;
+    const fixed = applyGlossaryReplacements(transcript, rules);
+    setTranscript(fixed);
+    toast.ok(t("align.glossaryApplied"));
+  };
+
+  const applyThaiDhammaPreset = () => {
+    setAlignSettings((prev) => ({ ...prev, ...THAI_DHAMMA_PRESET }));
+    toast.ok(t("align.presetApplied"));
+  };
+
+  const selectGpuProfile = (profileId: string) => {
+    const p = GPU_PROFILES.find((x) => x.id === profileId);
+    if (!p) return;
+    updateAlign({
+      device: p.device,
+      computeType: p.computeType,
+      batchSize: p.batchSize,
+    });
+  };
+
+  const importTxt = async () => {
+    const picked = await openDialog({
+      multiple: false,
+      filters: [{ name: "Text transcript", extensions: ["txt"] }],
+    });
+    if (typeof picked !== "string") return;
+    try {
+      const content = await readTextFile(picked);
+      setTranscript(content);
+      setExpanded(true);
+      appendLog(`Loaded transcript from ${picked}`, "ok");
+    } catch (e) {
+      toast.err(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const checkEnv = async () => {
+    setChecking(true);
+    setCheckMsg(null);
+    try {
+      if (alignSettings.backend === "faster-whisper") {
+        const res = await checkFasterWhisper(alignSettings.pythonPath);
+        setCheckMsg({
+          ok: res.ok,
+          text: res.ok
+            ? `${res.detail}${res.cuda ? " (พร้อมใช้การ์ดจอ NVIDIA GPU)" : " (โหมด CPU)"}`
+            : res.detail,
+        });
+      } else {
+        const base = alignSettings.endpointUrl.trim().replace(/\/+$/, "");
+        const res = await fetch(`${base}/models`).catch(() => null);
+        setCheckMsg(
+          res && res.ok
+            ? { ok: true, text: `เชื่อมต่อเซิร์ฟเวอร์สำเร็จ (${res.status})` }
+            : { ok: false, text: `ติดต่อ ${base}/models ไม่ได้` },
+        );
+      }
+    } catch (e) {
+      setCheckMsg({
+        ok: false,
+        text: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const runAlign = async () => {
+    if (!mediaPath || running || linesCount === 0) return;
+    setRunning(true);
+    setGenerating(true);
+    setProgress({ pct: 0, label: "กำลังเริ่มต้น…" });
+    try {
+      await saveSettings({ ...settings, alignment: alignSettings });
+      const blocks = await runForcedAlignment(
+        mediaPath,
+        transcript,
+        alignSettings,
+        {
+          log: appendLog,
+          onProgress: (p) => setProgress(p),
+        },
+      );
+      setBlocks(blocks);
+      if (alignSettings.notifySound ?? true) {
+        playAlignNotificationSound();
+      }
+      toast.ok(t("toast.alignDone", { count: blocks.length }));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      appendLog(`Alignment failed: ${msg}`, "err");
+      toast.err(t("toast.alignFailed", { error: msg }));
+    } finally {
+      setRunning(false);
+      setGenerating(false);
+      setProgress(null);
+    }
+  };
+
+  return (
+    <section className="align-panel">
+      <div className="align-panel-head">
+        <button
+          className="align-collapse-btn"
+          onClick={() => setExpanded((v) => !v)}
+          type="button"
+        >
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          <FileText size={14} />
+          <strong>{t("align.panelTitle")}</strong>
+          <span className="muted" style={{ fontWeight: 400 }}>
+            ({t("align.linesCount", { count: linesCount })})
+          </span>
+        </button>
+
+        <div className="align-head-actions">
+          <button
+            type="button"
+            onClick={applyThaiDhammaPreset}
+            disabled={running}
+            title={t("align.presetHint")}
+          >
+            <Sparkles size={13} /> {t("align.presetBtn")}
+          </button>
+          <button type="button" onClick={importTxt} disabled={running}>
+            <FileText size={13} /> {t("align.importTxt")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowBatchAlign(true)}
+            disabled={running}
+          >
+            <FolderOpen size={13} /> {t("batchAlign.openBtn")}
+          </button>
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="align-panel-body">
+          <textarea
+            className="align-textarea"
+            rows={5}
+            value={transcript}
+            onChange={(e) => setTranscript(e.target.value)}
+            placeholder={t("align.transcriptPlaceholder")}
+            disabled={running}
+          />
+
+          <div className="align-simple-row">
+            <label className="align-profile-label">
+              <span>{t("align.gpuProfile")}</span>
+              <select
+                value={currentProfile}
+                onChange={(e) => selectGpuProfile(e.target.value)}
+                disabled={running}
+              >
+                <option value="gpu16">{t("align.profileGpu16")}</option>
+                <option value="gpu8fast">{t("align.profileGpu8Fast")}</option>
+                <option value="cpu">{t("align.profileCpu")}</option>
+              </select>
+            </label>
+
+            <div className="align-model-badge muted">
+              <span>
+                {t("align.activeSummary", {
+                  model: alignSettings.model,
+                  lang: alignSettings.language || "auto",
+                })}
+              </span>
+            </div>
+          </div>
+
+          <div className="align-panel-footer">
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={(alignSettings.maxCharsPerCue ?? 70) > 0}
+                onChange={(e) =>
+                  updateAlign({ maxCharsPerCue: e.target.checked ? 70 : 0 })
+                }
+                disabled={running}
+              />
+              {t("align.autoSplit")}
+            </label>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={alignSettings.notifySound ?? true}
+                onChange={(e) => {
+                  const next = { ...alignSettings, notifySound: e.target.checked };
+                  setAlignSettings(next);
+                  void saveSettings({ ...settings, alignment: next });
+                }}
+                disabled={running}
+              />
+              {t("align.notifySound")}
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowGlossary((v) => !v)}
+              disabled={running}
+            >
+              {showGlossary ? (
+                <ChevronDown size={13} />
+              ) : (
+                <ChevronRight size={13} />
+              )}
+              {t("align.glossaryBtn")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              disabled={running}
+            >
+              {showAdvanced ? (
+                <ChevronDown size={13} />
+              ) : (
+                <ChevronRight size={13} />
+              )}
+              {t("align.advanced")}
+            </button>
+            <button
+              type="button"
+              onClick={checkEnv}
+              disabled={running || checking}
+            >
+              {checking ? <Loader2 size={13} className="spin" /> : null}
+              {checking ? t("align.checking") : t("align.check")}
+            </button>
+            <span className="spacer" />
+            <button
+              type="button"
+              className="primary"
+              onClick={runAlign}
+              disabled={!mediaPath || running || linesCount === 0}
+            >
+              {running ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                <Play size={14} />
+              )}
+              {running
+                ? `${t("align.running")} ${progress ? `${progress.pct}%` : ""}`
+                : t("align.run")}
+            </button>
+          </div>
+
+          {checkMsg && (
+            <div className={checkMsg.ok ? "form-ok" : "form-error"}>
+              {checkMsg.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}{" "}
+              {checkMsg.text}
+            </div>
+          )}
+
+          {running && progress && (
+            <div className="pct-progress-wrap">
+              <div className="pct-progress-bar">
+                <div
+                  className="pct-progress-fill"
+                  style={{ width: `${progress.pct}%` }}
+                />
+              </div>
+              <span className="pct-progress-text">
+                {progress.pct}% · {progress.label}
+              </span>
+            </div>
+          )}
+
+          {showGlossary && (
+            <div className="align-advanced-box" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 12 }}>{t("align.glossaryHint")}</span>
+                <button
+                  type="button"
+                  onClick={applyGlossaryNow}
+                  disabled={running || !transcript}
+                >
+                  {t("align.applyGlossaryNow")}
+                </button>
+              </div>
+              <textarea
+                rows={4}
+                style={{ width: "100%", fontSize: 12 }}
+                value={alignSettings.glossary ?? ""}
+                onChange={(e) => {
+                  const next = { ...alignSettings, glossary: e.target.value };
+                  setAlignSettings(next);
+                  saveSettings({ ...settings, alignment: next });
+                }}
+                placeholder={t("align.glossaryPlaceholder")}
+                disabled={running}
+              />
+            </div>
+          )}
+
+          {showAdvanced && (
+            <div className="align-grid align-advanced-box">
+              <label>
+                <span>{t("align.model")}</span>
+                <input
+                  type="text"
+                  value={alignSettings.model}
+                  onChange={(e) => updateAlign({ model: e.target.value })}
+                  placeholder="large-v3-turbo"
+                  disabled={running}
+                />
+              </label>
+
+              <label>
+                <span>{t("align.language")}</span>
+                <input
+                  type="text"
+                  value={alignSettings.language}
+                  onChange={(e) => updateAlign({ language: e.target.value })}
+                  placeholder="th"
+                  disabled={running}
+                />
+              </label>
+
+              <label>
+                <span>{t("align.backend")}</span>
+                <select
+                  value={alignSettings.backend}
+                  onChange={(e) =>
+                    updateAlign({ backend: e.target.value as AlignBackend })
+                  }
+                  disabled={running}
+                >
+                  <option value="faster-whisper">
+                    {t("align.backendFasterWhisper")}
+                  </option>
+                  <option value="whisper-http">{t("align.backendHttp")}</option>
+                </select>
+              </label>
+
+              {alignSettings.backend === "faster-whisper" ? (
+                <label>
+                  <span>{t("align.pythonPath")}</span>
+                  <input
+                    type="text"
+                    value={alignSettings.pythonPath}
+                    onChange={(e) =>
+                      updateAlign({ pythonPath: e.target.value })
+                    }
+                    disabled={running}
+                  />
+                </label>
+              ) : (
+                <label>
+                  <span>{t("align.endpointUrl")}</span>
+                  <input
+                    type="text"
+                    value={alignSettings.endpointUrl}
+                    onChange={(e) =>
+                      updateAlign({ endpointUrl: e.target.value })
+                    }
+                    disabled={running}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {showBatchAlign && (
+        <BatchAlignDialog onClose={() => setShowBatchAlign(false)} />
+      )}
+    </section>
+  );
+}

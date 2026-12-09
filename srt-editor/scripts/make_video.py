@@ -1,0 +1,1169 @@
+#!/usr/bin/env python3
+"""
+LuangPu-style Ambient Lyrics Video Generator (dhamma-player Edition)
+Ports the visual engine of dhamma-player (https://luangpu.vercel.app/) to MP4:
+- IBM Plex Sans Thai typography
+- Moving 6-orb Fluid Canvas background (exact FLUID_ORBS_CONFIG + 14 THEMES or auto-from-photo)
+- Ambient diffusion vignette + subtle film grain
+- Portrait with elliptical radial mask + luminosity blend + contrast-110
+- Apple Music / Spicy Lyrics synced scrolling + active line scale & karaoke sweep
+- 16:9 (1920x1080) for YouTube long & 1:1 (1080x1080) for YouTube/TikTok short
+- No bottom player UI
+"""
+
+import argparse
+import colorsys
+import math
+import random
+import re
+import subprocess
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+
+
+# ---------------------------------------------------------------------------
+# Exact THEMES & FLUID_ORBS_CONFIG from dhamma-player/app/page.tsx
+# ---------------------------------------------------------------------------
+
+THEMES: Dict[str, dict] = {
+    "amber": {
+        "label": "อำพันอบอุ่น",
+        "base": (46, 14, 3),
+        "orbs": [
+            (235, 90, 14), (190, 48, 6), (252, 136, 32),
+            (22, 5, 1), (135, 28, 4), (15, 3, 1),
+        ],
+    },
+    "midnight": {
+        "label": "รัตติกาลสงบ",
+        "base": (8, 12, 28),
+        "orbs": [
+            (38, 92, 192), (22, 54, 132), (82, 138, 236),
+            (4, 6, 16), (52, 44, 150), (3, 5, 14),
+        ],
+    },
+    "jade": {
+        "label": "หยกพนา",
+        "base": (6, 24, 16),
+        "orbs": [
+            (22, 136, 88), (12, 84, 58), (54, 182, 124),
+            (3, 12, 8), (16, 110, 90), (2, 10, 7),
+        ],
+    },
+    "lotus": {
+        "label": "กลีบบัว",
+        "base": (30, 8, 19),
+        "orbs": [
+            (196, 50, 108), (120, 22, 68), (236, 98, 142),
+            (14, 3, 9), (148, 36, 100), (10, 2, 7),
+        ],
+    },
+    "saffron": {
+        "label": "ทองสุวรรณ",
+        "base": (42, 26, 4),
+        "orbs": [
+            (224, 154, 24), (172, 106, 10), (248, 194, 62),
+            (20, 12, 2), (142, 84, 8), (14, 8, 1),
+        ],
+    },
+    "royal-indigo": {
+        "label": "ม่วงดอกบัว",
+        "base": (22, 10, 38),
+        "orbs": [
+            (126, 62, 214), (78, 34, 148), (168, 104, 244),
+            (10, 4, 18), (96, 44, 176), (8, 3, 14),
+        ],
+    },
+    "deep-teal": {
+        "label": "ครามมหรรณพ",
+        "base": (5, 24, 28),
+        "orbs": [
+            (20, 146, 162), (12, 92, 112), (56, 192, 206),
+            (2, 11, 14), (16, 118, 134), (2, 9, 11),
+        ],
+    },
+    "sandalwood": {
+        "label": "ไม้จันทน์หอม",
+        "base": (36, 20, 11),
+        "orbs": [
+            (178, 104, 58), (130, 68, 34), (212, 142, 92),
+            (18, 9, 5), (110, 56, 28), (14, 7, 4),
+        ],
+    },
+    "dawn-rose": {
+        "label": "อรุณรุ่ง",
+        "base": (38, 14, 18),
+        "orbs": [
+            (218, 86, 94), (158, 48, 62), (246, 132, 124),
+            (18, 6, 8), (176, 62, 74), (14, 4, 6),
+        ],
+    },
+    "deep-emerald": {
+        "label": "มรกตเข้ม",
+        "base": (4, 22, 12),
+        "orbs": [
+            (16, 142, 72), (10, 88, 46), (48, 186, 106),
+            (2, 10, 6), (14, 112, 62), (2, 8, 5),
+        ],
+    },
+    "sapphire-dusk": {
+        "label": "น้ำเงินไพลิน",
+        "base": (6, 16, 36),
+        "orbs": [
+            (32, 106, 212), (18, 64, 146), (74, 152, 246),
+            (3, 8, 18), (24, 82, 178), (2, 6, 14),
+        ],
+    },
+    "garnet-glow": {
+        "label": "พลอยโกเมน",
+        "base": (34, 6, 10),
+        "orbs": [
+            (194, 34, 52), (128, 16, 30), (232, 74, 88),
+            (16, 2, 4), (154, 24, 40), (12, 2, 3),
+        ],
+    },
+    "misty-slate": {
+        "label": "หมอกขุนเขา",
+        "base": (16, 20, 26),
+        "orbs": [
+            (84, 106, 132), (52, 68, 88), (124, 148, 174),
+            (8, 10, 14), (66, 84, 106), (6, 8, 11),
+        ],
+    },
+    "roasted-espresso": {
+        "label": "กาแฟคั่วเข้ม",
+        "base": (26, 16, 10),
+        "orbs": [
+            (134, 84, 52), (92, 54, 32), (172, 116, 78),
+            (12, 7, 4), (108, 66, 40), (9, 5, 3),
+        ],
+    },
+}
+
+FLUID_ORBS_CONFIG = [
+    {"cx": 0.22, "cy": 0.28, "rx": 0.26, "ry": 0.22, "sx": 0.42, "sy": 0.31, "phase": 0.0, "size": 0.58, "alpha": 0.90, "isShadow": False},
+    {"cx": 0.78, "cy": 0.72, "rx": 0.28, "ry": 0.24, "sx": -0.36, "sy": 0.44, "phase": 1.4, "size": 0.64, "alpha": 0.84, "isShadow": False},
+    {"cx": 0.52, "cy": 0.35, "rx": 0.30, "ry": 0.25, "sx": 0.51, "sy": -0.39, "phase": 2.7, "size": 0.50, "alpha": 0.75, "isShadow": False},
+    {"cx": 0.30, "cy": 0.75, "rx": 0.25, "ry": 0.28, "sx": -0.46, "sy": -0.33, "phase": 4.1, "size": 0.56, "alpha": 0.90, "isShadow": True},
+    {"cx": 0.75, "cy": 0.25, "rx": 0.24, "ry": 0.26, "sx": 0.38, "sy": 0.48, "phase": 5.2, "size": 0.54, "alpha": 0.80, "isShadow": False},
+    {"cx": 0.50, "cy": 0.55, "rx": 0.32, "ry": 0.22, "sx": -0.54, "sy": 0.29, "phase": 3.3, "size": 0.52, "alpha": 0.88, "isShadow": True},
+]
+
+
+# ---------------------------------------------------------------------------
+# SRT parsing & audio probing
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Cue:
+    index: int
+    start: float
+    end: float
+    text: str
+
+
+TIME_RE = re.compile(
+    r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})"
+)
+
+
+def parse_srt(path: Path) -> List[Cue]:
+    raw = path.read_text(encoding="utf-8-sig")
+    blocks = re.split(r"\r?\n\s*\r?\n", raw.strip())
+    cues: List[Cue] = []
+    for block in blocks:
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        m = None
+        time_line_idx = -1
+        for idx, ln in enumerate(lines[:2]):
+            m = TIME_RE.search(ln)
+            if m:
+                time_line_idx = idx
+                break
+        if not m or time_line_idx < 0:
+            continue
+        h1, m1, s1, ms1, h2, m2, s2, ms2 = map(int, m.groups())
+        start = h1 * 3600 + m1 * 60 + s1 + ms1 / 1000.0
+        end = h2 * 3600 + m2 * 60 + s2 + ms2 / 1000.0
+        text = " ".join(lines[time_line_idx + 1 :]).strip()
+        text = re.sub(r"<[^>]+>", "", text).strip()
+        if text:
+            cues.append(Cue(index=len(cues), start=start, end=end, text=text))
+    return cues
+
+
+def get_audio_metadata(audio_path: Path) -> Tuple[float, str, str]:
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-show_entries", "format=duration:format_tags=title,artist",
+        "-of", "default=noprint_wrappers=1",
+        str(audio_path),
+    ]
+    out = subprocess.check_output(cmd, text=True, encoding="utf-8", errors="replace")
+    dur = 0.0
+    title = audio_path.stem
+    artist = "พระมงคลเทพมุนี"
+    for ln in out.splitlines():
+        if ln.startswith("duration="):
+            dur = float(ln.split("=", 1)[1].strip())
+        elif ln.startswith("TAG:title=") and ln.split("=", 1)[1].strip():
+            title = ln.split("=", 1)[1].strip()
+        elif ln.startswith("TAG:artist=") and ln.split("=", 1)[1].strip():
+            artist = ln.split("=", 1)[1].strip()
+    return dur, title, artist
+
+
+# ---------------------------------------------------------------------------
+# Thai-safe wrapping
+# ---------------------------------------------------------------------------
+
+def split_thai_clusters(text: str) -> List[str]:
+    clusters: List[str] = []
+    for ch in text:
+        is_combining = (
+            unicodedata.combining(ch) != 0
+            or ("\u0e31" <= ch <= "\u0e3a")
+            or ("\u0e47" <= ch <= "\u0e4e")
+        )
+        if is_combining and clusters:
+            clusters[-1] += ch
+        else:
+            clusters.append(ch)
+    return clusters
+
+
+def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> List[str]:
+    if not text:
+        return [""]
+    clusters = split_thai_clusters(text)
+    lines: List[str] = []
+    current = ""
+    for cl in clusters:
+        candidate = current + cl
+        if font.getlength(candidate) <= max_width or not current:
+            current = candidate
+        else:
+            last_space = current.rfind(" ")
+            if last_space > len(current) * 0.5:
+                lines.append(current[:last_space].rstrip())
+                current = current[last_space + 1 :] + cl
+            else:
+                lines.append(current.rstrip())
+                current = cl.lstrip()
+    if current:
+        lines.append(current.rstrip())
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# Theme palette extraction (matching dhamma-player)
+# ---------------------------------------------------------------------------
+
+def extract_theme_from_photo(photo_path: Path) -> dict:
+    img = Image.open(photo_path).convert("RGB").resize((64, 64))
+    arr = np.asarray(img, dtype=np.float32) / 255.0
+    mean_rgb = arr[12:52, 12:52].mean(axis=(0, 1))
+    h, s, _ = colorsys.rgb_to_hsv(float(mean_rgb[0]), float(mean_rgb[1]), float(mean_rgb[2]))
+    if s < 0.12:
+        h = 28 / 360.0
+        s = 0.72
+    else:
+        s = min(max(s * 1.15, 0.55), 0.90)
+
+    def hsv255(hh: float, ss: float, vv: float) -> Tuple[int, int, int]:
+        r, g, b = colorsys.hsv_to_rgb(hh % 1.0, min(1.0, max(0.0, ss)), min(1.0, max(0.0, vv)))
+        return (int(r * 255), int(g * 255), int(b * 255))
+
+    return {
+        "label": "auto",
+        "base": hsv255(h, s * 0.9, 0.16),
+        "orbs": [
+            hsv255(h, s, 0.88),
+            hsv255(h - 0.02, s * 0.95, 0.70),
+            hsv255(h + 0.02, s * 0.85, 0.95),
+            hsv255(h, s, 0.08),
+            hsv255(h - 0.01, s * 0.9, 0.52),
+            hsv255(h, s, 0.05),
+        ],
+    }
+
+
+def resolve_theme(theme_name: str, photo_path: Path) -> dict:
+    parts = [p.strip() for p in theme_name.split(",") if p.strip()]
+    if len(parts) > 1:
+        keys = [p for p in parts if p in THEMES]
+        if keys:
+            return {"label": f"cycle ({len(keys)} themes)", "cycle_keys": keys}
+    single = parts[0] if parts else "amber"
+    if single == "auto":
+        return extract_theme_from_photo(photo_path)
+    if single == "random":
+        key = random.choice(list(THEMES.keys()))
+        print(f"Random theme selected: {key} ({THEMES[key]['label']})")
+        return THEMES[key]
+    if single == "cycle":
+        return {"label": "cycle (all 14 themes)", "cycle_keys": list(THEMES.keys())}
+    if single in THEMES:
+        return THEMES[single]
+    return THEMES["amber"]
+
+
+def theme_at_time(theme: dict, t: float, cycle_secs: float) -> Tuple[np.ndarray, List[np.ndarray]]:
+    """Return (base_rgb, orbs_rgb_list) at time t; smoothly interpolates when cycle_keys is set."""
+    keys = theme.get("cycle_keys")
+    if not keys:
+        return (
+            np.array(theme["base"], dtype=np.float32),
+            [np.array(c, dtype=np.float32) for c in theme["orbs"]],
+        )
+    if len(keys) == 1:
+        t_only = THEMES[keys[0]]
+        return (
+            np.array(t_only["base"], dtype=np.float32),
+            [np.array(c, dtype=np.float32) for c in t_only["orbs"]],
+        )
+    period = max(5.0, cycle_secs)
+    pos = (t / period) % len(keys)
+    idx0 = int(pos)
+    idx1 = (idx0 + 1) % len(keys)
+    frac = pos - idx0
+    # Smoothly crossfade during the last 25% of each period
+    blend = 0.0 if frac < 0.75 else (frac - 0.75) / 0.25
+    blend = blend * blend * (3.0 - 2.0 * blend)
+    t0, t1 = THEMES[keys[idx0]], THEMES[keys[idx1]]
+    base = np.array(t0["base"], dtype=np.float32) * (1.0 - blend) + np.array(t1["base"], dtype=np.float32) * blend
+    orbs = [
+        np.array(t0["orbs"][i], dtype=np.float32) * (1.0 - blend) + np.array(t1["orbs"][i], dtype=np.float32) * blend
+        for i in range(6)
+    ]
+    return base, orbs
+
+
+# ---------------------------------------------------------------------------
+# Moving Fluid Orbs Backdrop + Portrait Luminosity Mask
+# ---------------------------------------------------------------------------
+
+def make_rounded_card(photo_path: Path, size: int, radius: int = 24) -> Image.Image:
+    """Crop/resize photo to a square rounded-corner card with subtle drop shadow."""
+    img = Image.open(photo_path).convert("RGBA")
+    w, h = img.size
+    side = min(w, h)
+    left = (w - side) // 2
+    top = (h - side) // 4 if h > w else (h - side) // 2  # favor portrait face
+    img = img.crop((left, top, left + side, top + side)).resize((size, size), Image.Resampling.LANCZOS)
+
+    mask = Image.new("L", (size, size), 0)
+    mdraw = ImageDraw.Draw(mask)
+    mdraw.rounded_rectangle((0, 0, size, size), radius=radius, fill=255)
+    img.putalpha(mask)
+
+    # Subtle drop shadow
+    pad = 24
+    shadow = Image.new("RGBA", (size + pad * 2, size + pad * 2), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(shadow)
+    sdraw.rounded_rectangle((pad, pad + 6, pad + size, pad + 6 + size), radius=radius, fill=(0, 0, 0, 110))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=14))
+    shadow.alpha_composite(img, dest=(pad, pad))
+    return shadow
+
+
+class AnimatedBackdrop:
+    """
+    Renders dhamma-player's moving 6-orb fluid canvas + ambient diffusion + film grain
+    + either dissolved-edge luminosity portrait ('blend') or Spicy-Lyrics rounded card.
+    """
+
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        photo_path: Path,
+        mode: str,
+        theme: dict,
+        layout: str = "blend",
+        title: str = "",
+        speaker: str = "",
+        font_path: str = "",
+        portrait_opacity: Optional[float] = None,
+    ):
+        self.width = width
+        self.height = height
+        self.theme = theme
+        self.layout = layout
+
+        # Low-res grid (1/8 resolution) for ultra-fast smooth fluid orbs (~2ms/frame)
+        self.lw = max(120, width // 8)
+        self.lh = max(120, height // 8)
+        self.max_dim = max(self.lw, self.lh)
+        self.yy, self.xx = np.mgrid[0:self.lh, 0:self.lw].astype(np.float32)
+
+        # Precompute ambient-diffusion radial vignette at low res
+        lyy, lxx = np.mgrid[0:self.lh, 0:self.lw].astype(np.float32)
+        dist = np.sqrt(((lxx - self.lw * 0.5) / (self.lw * 0.5)) ** 2 + ((lyy - self.lh * 0.45) / (self.lh * 0.5)) ** 2)
+        vig_alpha = np.clip(0.04 + 0.48 * np.clip(dist, 0.0, 1.0), 0.04, 0.52)
+        self.vig_mul = (1.0 - vig_alpha)[..., None].astype(np.float32)
+
+        # Subtle film grain
+        rng = np.random.default_rng(42)
+        self.grain = rng.normal(0.0, 4.0, size=(height, width, 1)).astype(np.int16)
+
+        # Card overlay (for card-left, card-right, mini-top, card-top)
+        self.card_overlay: Optional[Image.Image] = None
+        self.card_pos: Tuple[int, int] = (0, 0)
+
+        if layout == "blend":
+            portrait = Image.open(photo_path).convert("RGB")
+            portrait = ImageEnhance.Contrast(portrait).enhance(1.10)
+            if mode == "long":
+                target_h = int(height * 0.94)
+                scale = target_h / portrait.height
+                target_w = int(portrait.width * scale)
+                max_w = int(width * 0.48)
+                if target_w > max_w:
+                    scale = max_w / portrait.width
+                    target_w = max_w
+                    target_h = int(portrait.height * scale)
+                self.px = int(width * 0.24 - target_w / 2)
+                self.py = int(height * 0.50 - target_h / 2)
+                opacity = portrait_opacity if portrait_opacity is not None else 0.85
+            else:
+                target_h = int(height * 0.56)
+                scale = target_h / portrait.height
+                target_w = int(portrait.width * scale)
+                max_w = int(width * 0.90)
+                if target_w > max_w:
+                    scale = max_w / portrait.width
+                    target_w = max_w
+                    target_h = int(portrait.height * scale)
+                self.px = int(width * 0.50 - target_w / 2)
+                self.py = int(height * 0.01)
+                opacity = portrait_opacity if portrait_opacity is not None else 0.82
+
+            portrait = portrait.resize((target_w, target_h), Image.Resampling.LANCZOS)
+            self.pw, self.ph = target_w, target_h
+
+            pyy, pxx = np.mgrid[0:target_h, 0:target_w].astype(np.float32)
+            nx = (pxx - target_w * 0.5) / (target_w * 0.46)
+            ny = (pyy - target_h * 0.46) / (target_h * 0.46)
+            r = np.sqrt(nx ** 2 + ny ** 2)
+            t_edge = np.clip((0.96 - r) / 0.82, 0.0, 1.0)
+            alpha = (t_edge * t_edge * (3.0 - 2.0 * t_edge)) ** 1.5
+            self.p_alpha = (alpha * opacity)[..., None].astype(np.float32)
+
+            p_arr = np.asarray(portrait, dtype=np.float32)
+            self.p_luma = (0.299 * p_arr[..., 0] + 0.587 * p_arr[..., 1] + 0.114 * p_arr[..., 2])[..., None]
+        else:
+            # Build static RGBA overlay containing rounded photo card + title + speaker
+            overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(overlay)
+            t_font = ImageFont.truetype(font_path, 34 if mode == "long" else 30)
+            s_font = ImageFont.truetype(font_path, 24 if mode == "long" else 22)
+
+            if layout in ("card-left", "card-right"):
+                card_size = int(height * 0.52)
+                card_img = make_rounded_card(photo_path, card_size, radius=22)
+                pad = 24
+                cx = int(width * 0.23 - card_size / 2) if layout == "card-left" else int(width * 0.77 - card_size / 2)
+                cy = int(height * 0.42 - card_size / 2)
+                overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
+
+                # Centered title & speaker under card
+                center_x = cx + card_size // 2
+                ty = cy + card_size + 26
+                if title:
+                    tw = t_font.getlength(title)
+                    draw.text((center_x - tw / 2, ty), title, font=t_font, fill=(255, 255, 255, 240))
+                    ty += 46
+                if speaker:
+                    sw = s_font.getlength(speaker)
+                    draw.text((center_x - sw / 2, ty), speaker, font=s_font, fill=(255, 255, 255, 165))
+            elif layout == "mini-top":
+                card_size = 132
+                card_img = make_rounded_card(photo_path, card_size, radius=16)
+                pad = 24
+                cx, cy = 54, 48
+                overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
+                tx = cx + card_size + 28
+                ty = cy + 28
+                if title:
+                    draw.text((tx, ty), title, font=t_font, fill=(255, 255, 255, 245))
+                    ty += 44
+                if speaker:
+                    draw.text((tx, ty), speaker, font=s_font, fill=(255, 255, 255, 175))
+            elif layout == "card-top":
+                card_size = 420
+                card_img = make_rounded_card(photo_path, card_size, radius=22)
+                pad = 24
+                cx, cy = 54, 48
+                overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
+                tx = cx + card_size + 36
+                ty = cy + card_size - 96
+                if title:
+                    draw.text((tx, ty), title, font=t_font, fill=(255, 255, 255, 245))
+                    ty += 44
+                if speaker:
+                    draw.text((tx, ty), speaker, font=s_font, fill=(255, 255, 255, 175))
+
+            self.card_overlay = overlay
+
+    def render_bg(self, t: float, cycle_secs: float = 45.0) -> Image.Image:
+        # Boost speed slightly like dhamma-player (playBoost = 1.2)
+        ft = t * 1.2
+        base, orb_colors = theme_at_time(self.theme, t, cycle_secs)
+        canvas = np.broadcast_to(base, (self.lh, self.lw, 3)).copy()
+
+        for i, orb in enumerate(FLUID_ORBS_CONFIG):
+            ox = (orb["cx"] + math.sin(ft * orb["sx"] + orb["phase"]) * orb["rx"]) * self.lw
+            oy = (orb["cy"] + math.cos(ft * orb["sy"] + orb["phase"] * 1.3) * orb["ry"]) * self.lh
+            breathe = 1.0 + 0.16 * math.sin(ft * 0.75 + orb["phase"])
+            radius = orb["size"] * self.max_dim * breathe
+
+            d = np.sqrt((self.xx - ox) ** 2 + (self.yy - oy) ** 2) / max(1.0, radius)
+            # Match 3-stop radial gradient: 0->alpha, 0.55->0.45*alpha, 1.0->0
+            a = np.where(
+                d <= 0.55,
+                orb["alpha"] * (1.0 - 0.55 * (d / 0.55)),
+                np.where(d < 1.0, orb["alpha"] * 0.45 * (1.0 - (d - 0.55) / 0.45), 0.0),
+            )[..., None].astype(np.float32)
+
+            orb_col = orb_colors[i][None, None, :]
+            if orb["isShadow"]:
+                # source-over
+                canvas = canvas * (1.0 - a) + orb_col * a
+            else:
+                # screen blend
+                src = orb_col * a
+                canvas = 255.0 - (255.0 - canvas) * (255.0 - src) / 255.0
+
+        # Apply vignette at low-res, then upscale fluid canvas to full resolution
+        canvas = canvas * self.vig_mul
+        small_img = Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8), mode="RGB")
+        full_img = small_img.resize((self.width, self.height), Image.Resampling.BILINEAR)
+        arr = np.asarray(full_img, dtype=np.int16) + self.grain
+        arr = np.clip(arr, 0, 255).astype(np.uint8)
+
+        if self.layout == "blend":
+            y1, y2 = self.py, self.py + self.ph
+            x1, x2 = self.px, self.px + self.pw
+            bg_patch = arr[y1:y2, x1:x2].astype(np.float32)
+            bg_luma = (0.299 * bg_patch[..., 0] + 0.587 * bg_patch[..., 1] + 0.114 * bg_patch[..., 2])[..., None]
+            lum_patch = np.clip(bg_patch + (self.p_luma - bg_luma), 0.0, 255.0)
+            arr[y1:y2, x1:x2] = np.clip(bg_patch * (1.0 - self.p_alpha) + lum_patch * self.p_alpha, 0, 255).astype(np.uint8)
+            return Image.fromarray(arr, mode="RGB")
+        else:
+            bg_rgba = Image.fromarray(arr, mode="RGB").convert("RGBA")
+            if self.card_overlay is not None:
+                bg_rgba.alpha_composite(self.card_overlay)
+            return bg_rgba.convert("RGB")
+
+
+# ---------------------------------------------------------------------------
+# Lyrics layouts & karaoke sweep compositor
+# ---------------------------------------------------------------------------
+
+@dataclass
+class RenderedCueLayout:
+    cue: Cue
+    lines: List[str]
+    y_center: float
+    height: int
+    sprites: dict  # blur_level -> Image (RGBA)
+    active_sprite: Image.Image  # scaled 1.045x for active line
+
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+
+
+def parse_hex_rgb(hex_str: str, fallback: Tuple[int, int, int]) -> Tuple[int, int, int]:
+    s = hex_str.strip().lstrip("#")
+    if len(s) == 6:
+        try:
+            return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+        except ValueError:
+            pass
+    return fallback
+
+
+def find_thai_font(custom_font: Optional[str], font_family: str = "sarabun") -> str:
+    if custom_font and Path(custom_font).exists():
+        return custom_font
+    if font_family == "ibm-plex":
+        candidates = [
+            SCRIPT_DIR / "fonts" / "IBMPlexSansThai-Medium.ttf",
+            SCRIPT_DIR / "fonts" / "IBMPlexSansThai-SemiBold.ttf",
+            SCRIPT_DIR / "fonts" / "Sarabun-Medium.ttf",
+            SCRIPT_DIR / "fonts" / "Sarabun-SemiBold.ttf",
+        ]
+    else:
+        candidates = [
+            SCRIPT_DIR / "fonts" / "Sarabun-Medium.ttf",
+            SCRIPT_DIR / "fonts" / "Sarabun-SemiBold.ttf",
+            SCRIPT_DIR / "fonts" / "IBMPlexSansThai-Medium.ttf",
+            SCRIPT_DIR / "fonts" / "IBMPlexSansThai-SemiBold.ttf",
+        ]
+    candidates.extend([
+        Path(r"C:\Windows\Fonts\LeelaUIb.ttf"),
+        Path(r"C:\Windows\Fonts\LeelawUI.ttf"),
+    ])
+    for c in candidates:
+        if c.exists():
+            return str(c)
+    raise FileNotFoundError("No Thai font found. Pass --font path/to/font.ttf")
+
+
+def build_cue_layouts(
+    cues: List[Cue],
+    font_path: str,
+    font_size: int,
+    pane_width: int,
+    line_spacing: int,
+    cue_gap: int,
+    active_rgb: Tuple[int, int, int] = (255, 255, 255),
+    active_opacity: float = 0.72,
+    inactive_rgb: Tuple[int, int, int] = (96, 94, 96),
+) -> List[RenderedCueLayout]:
+    font = ImageFont.truetype(font_path, font_size)
+    active_font = ImageFont.truetype(font_path, int(round(font_size * 1.045)))
+    layouts: List[RenderedCueLayout] = []
+    cur_y = 0.0
+
+    blur_levels = [1.3, 1.7, 2.2, 2.7, 3.2]
+    pad = 24
+
+    for cue in cues:
+        wrapped = wrap_text(cue.text, font, pane_width - pad * 2)
+        line_h = int(font_size * 1.32)
+        block_h = len(wrapped) * line_h + max(0, len(wrapped) - 1) * line_spacing
+        sprite_h = block_h + pad * 2
+
+        # Inactive lines: smoky dark gray with stronger blur
+        base_sprite = Image.new("RGBA", (pane_width, sprite_h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(base_sprite)
+        ty = pad
+        for ln in wrapped:
+            draw.text((pad, ty), ln, font=font, fill=(inactive_rgb[0], inactive_rgb[1], inactive_rgb[2], 225))
+            ty += line_h + line_spacing
+
+        # Active sprite (scaled 1.045x, dreamy translucent glow + 1.3px blur)
+        a_line_h = int(font_size * 1.045 * 1.32)
+        a_block_h = len(wrapped) * a_line_h + max(0, len(wrapped) - 1) * line_spacing
+        raw_active = Image.new("RGBA", (pane_width, a_block_h + pad * 2), (0, 0, 0, 0))
+        adraw = ImageDraw.Draw(raw_active)
+        aty = pad
+        for ln in wrapped:
+            adraw.text((pad, aty), ln, font=active_font, fill=(active_rgb[0], active_rgb[1], active_rgb[2], 255))
+            aty += a_line_h + line_spacing
+
+        # Stronger dreamy outer glow + 1.3px soft blur
+        glow_layer = raw_active.filter(ImageFilter.GaussianBlur(radius=10.0))
+        g_arr = np.asarray(glow_layer, dtype=np.float32).copy()
+        g_arr[..., 3] *= 0.38
+        glow_layer = Image.fromarray(g_arr.astype(np.uint8), mode="RGBA")
+
+        soft_text = raw_active.filter(ImageFilter.GaussianBlur(radius=1.3))
+        t_arr = np.asarray(soft_text, dtype=np.float32).copy()
+        t_arr[..., 3] *= active_opacity
+        soft_text = Image.fromarray(t_arr.astype(np.uint8), mode="RGBA")
+
+        active_sprite = Image.alpha_composite(glow_layer, soft_text)
+
+        sprites = {}
+        for bl in blur_levels:
+            sprites[bl] = base_sprite.filter(ImageFilter.GaussianBlur(radius=bl))
+
+        y_center = cur_y + block_h / 2.0
+        layouts.append(
+            RenderedCueLayout(
+                cue=cue,
+                lines=wrapped,
+                y_center=y_center,
+                height=block_h,
+                sprites=sprites,
+                active_sprite=active_sprite,
+            )
+        )
+        cur_y += block_h + cue_gap
+
+    return layouts
+
+
+def ease_out_cubic(t: float) -> float:
+    t = max(0.0, min(1.0, t))
+    return 1.0 - (1.0 - t) ** 3
+
+
+def compute_timeline_state(
+    t: float,
+    layouts: List[RenderedCueLayout],
+    scroll_duration: float = 0.42,
+) -> Tuple[int, int, float, float]:
+    if not layouts:
+        return -1, 0, 0.0, 0.0
+
+    active_idx = -1
+    for i, lay in enumerate(layouts):
+        if lay.cue.start <= t <= lay.cue.end:
+            active_idx = i
+            break
+
+    if active_idx >= 0:
+        focus_idx = active_idx
+        prev_idx = max(0, active_idx - 1)
+        elapsed = t - layouts[active_idx].cue.start
+        if active_idx == 0 and elapsed < scroll_duration:
+            scroll_y = layouts[0].y_center
+        elif elapsed < scroll_duration:
+            prog = ease_out_cubic(elapsed / scroll_duration)
+            scroll_y = layouts[prev_idx].y_center * (1.0 - prog) + layouts[active_idx].y_center * prog
+        else:
+            scroll_y = layouts[active_idx].y_center
+
+        dur = max(0.5, layouts[active_idx].cue.end - layouts[active_idx].cue.start)
+        sweep_pct = max(0.0, min(1.0, elapsed / dur))
+        return active_idx, focus_idx, scroll_y, sweep_pct
+    else:
+        if t < layouts[0].cue.start:
+            focus_idx = 0
+            scroll_y = layouts[0].y_center
+        else:
+            last_idx = 0
+            for i, lay in enumerate(layouts):
+                if lay.cue.end < t:
+                    last_idx = i
+            focus_idx = last_idx
+            scroll_y = layouts[last_idx].y_center
+        return -1, focus_idx, scroll_y, 0.0
+
+
+def apply_karaoke_sweep(sprite: Image.Image, sweep_pct: float, wave: bool = True) -> Image.Image:
+    """
+    Replicates Spicy Lyrics / dhamma-player's horizontal karaoke sweep:
+    #ffffff up to sweep_pct, fading to rgba(255,255,255,0.42) beyond sweep_pct+8%,
+    plus an optional smooth vertical wave lift (-5px) & glow boost at the wavefront!
+    """
+    arr = np.asarray(sprite, dtype=np.float32).copy()
+    h, w = arr.shape[0], arr.shape[1]
+    col_has_text = np.where(arr[..., 3].max(axis=0) > 10)[0]
+    if len(col_has_text) == 0:
+        return sprite
+    x_min, x_max = int(col_has_text[0]), int(col_has_text[-1])
+    span = max(1, x_max - x_min)
+    xs = np.arange(w, dtype=np.float32)
+    pos = (xs - x_min) / span
+
+    s0 = sweep_pct
+    s1 = sweep_pct + 0.08
+    mul = np.where(
+        pos <= s0,
+        1.0,
+        np.where(pos >= s1, 0.42, 1.0 - 0.58 * (pos - s0) / 0.08),
+    )
+
+    if wave:
+        # Bell-shaped vertical lift & brightness boost right around the wavefront,
+        # smoothly tapering down during the last 22% of the cue so it settles gently.
+        taper = 1.0 if sweep_pct <= 0.78 else max(0.0, (1.0 - sweep_pct) / 0.22)
+        taper = taper * taper * (3.0 - 2.0 * taper)
+        wave_env = np.exp(-((pos - sweep_pct) / 0.075) ** 2) * taper
+        # Boost alpha slightly at wavefront (up to 1.28x, clipped to 255)
+        mul = mul * (1.0 + 0.28 * wave_env)
+        arr[..., 3] = np.clip(arr[..., 3] * mul[None, :], 0.0, 255.0)
+        # Shift each column up by round(wave_env * 5px)
+        shifts = np.round(wave_env * 5.0).astype(np.int32)
+        for s_val in np.unique(shifts):
+            if s_val <= 0:
+                continue
+            cols = np.where(shifts == s_val)[0]
+            arr[: h - s_val, cols, :] = arr[s_val:h, cols, :]
+            arr[h - s_val :, cols, :] = 0.0
+    else:
+        arr[..., 3] *= mul[None, :]
+
+    return Image.fromarray(arr.astype(np.uint8), mode="RGBA")
+
+
+def composite_lyrics(
+    bg_rgb: Image.Image,
+    layouts: List[RenderedCueLayout],
+    t: float,
+    pane_x: int,
+    pane_y: int,
+    pane_w: int,
+    pane_h: int,
+    focus_y_offset: float,
+    inactive_base_alpha: float = 0.78,
+) -> Image.Image:
+    active_idx, focus_idx, scroll_y, sweep_pct = compute_timeline_state(t, layouts)
+
+    pane_img = bg_rgb.crop((pane_x, pane_y, pane_x + pane_w, pane_y + pane_h)).convert("RGBA")
+    target_screen_y = pane_h * focus_y_offset
+
+    for i, lay in enumerate(layouts):
+        if i == active_idx:
+            spr = apply_karaoke_sweep(lay.active_sprite, sweep_pct)
+            sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr.height / 2.0))
+        else:
+            dist = abs(i - focus_idx)
+            alpha = max(inactive_base_alpha * 0.48, inactive_base_alpha - dist * 0.08)
+            if dist == 0:
+                blur = 1.3
+            elif dist == 1:
+                blur = 1.7
+            elif dist == 2:
+                blur = 2.2
+            elif dist == 3:
+                blur = 2.7
+            else:
+                blur = 3.2
+
+            spr = lay.sprites[blur]
+            sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr.height / 2.0))
+
+            # Vertical edge fade matching .lyrics-scroll-area mask
+            center_y = sprite_top + spr.height / 2.0
+            if center_y < pane_h * 0.18:
+                alpha *= max(0.0, center_y / (pane_h * 0.18))
+            elif center_y > pane_h * 0.82:
+                alpha *= max(0.0, (pane_h - center_y) / (pane_h * 0.18))
+
+            if alpha <= 0.02:
+                continue
+
+            spr_arr = np.asarray(spr, dtype=np.float32).copy()
+            spr_arr[..., 3] *= alpha
+            spr = Image.fromarray(spr_arr.astype(np.uint8), mode="RGBA")
+
+        if sprite_top + spr.height < 0 or sprite_top > pane_h:
+            continue
+
+        pane_img.alpha_composite(spr, dest=(0, sprite_top))
+
+    bg_rgb.paste(pane_img.convert("RGB"), (pane_x, pane_y))
+    return bg_rgb
+
+
+# ---------------------------------------------------------------------------
+# Video generation pipeline
+# ---------------------------------------------------------------------------
+
+def has_nvenc() -> bool:
+    try:
+        out = subprocess.check_output(
+            ["ffmpeg", "-hide_banner", "-encoders"],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stderr=subprocess.DEVNULL,
+        )
+        return "h264_nvenc" in out
+    except Exception:
+        return False
+
+
+def layout_geometry(mode: str, eff_layout: str) -> Tuple[int, int, int, int, int, int, float]:
+    if mode == "long":
+        width, height = 1920, 1080
+        if eff_layout == "card-right":
+            pane_x, pane_y = int(width * 0.04), int(height * 0.05)
+            pane_w, pane_h = int(width * 0.52), int(height * 0.90)
+        elif eff_layout == "card-left":
+            pane_x, pane_y = int(width * 0.43), int(height * 0.05)
+            pane_w, pane_h = int(width * 0.52), int(height * 0.90)
+        else:  # blend
+            pane_x, pane_y = int(width * 0.45), int(height * 0.05)
+            pane_w, pane_h = int(width * 0.52), int(height * 0.90)
+        return width, height, pane_x, pane_y, pane_w, pane_h, 0.42
+    else:
+        width, height = 1080, 1080
+        if eff_layout == "mini-top":
+            pane_x, pane_y = int(width * 0.04), int(height * 0.20)
+            pane_w, pane_h = int(width * 0.92), int(height * 0.77)
+            focus_y = 0.25
+        elif eff_layout == "card-top":
+            pane_x, pane_y = int(width * 0.04), int(height * 0.46)
+            pane_w, pane_h = int(width * 0.92), int(height * 0.52)
+            focus_y = 0.28
+        else:  # blend
+            pane_x, pane_y = int(width * 0.04), int(height * 0.25)
+            pane_w, pane_h = int(width * 0.92), int(height * 0.72)
+            focus_y = 0.34
+        return width, height, pane_x, pane_y, pane_w, pane_h, focus_y
+
+
+def generate_video(
+    audio_path: Path,
+    photo_path: Path,
+    srt_path: Path,
+    output_path: Path,
+    mode: str,
+    theme_name: str,
+    font_path: str,
+    font_size: Optional[int] = None,
+    layout: str = "blend",
+    title: Optional[str] = None,
+    speaker: Optional[str] = None,
+    fps: int = 30,
+    cycle_secs: float = 45.0,
+    encoder: str = "auto",
+    active_color: str = "#ffffff",
+    active_opacity: float = 0.72,
+    inactive_color: str = "#605e60",
+    inactive_opacity: float = 0.78,
+    portrait_opacity: Optional[float] = None,
+):
+    parts = [p.strip() for p in layout.split(",") if p.strip()]
+    if len(parts) > 1:
+        layout_pool = parts
+    elif layout == "cycle":
+        layout_pool = ["blend", "card-left", "card-right"] if mode == "long" else ["blend", "card-top", "mini-top"]
+    elif layout == "card":
+        layout_pool = ["card-left" if mode == "long" else "card-top"]
+    else:
+        layout_pool = [parts[0] if parts else "blend"]
+
+    width, height, _, _, base_pane_w, _, _ = layout_geometry(mode, layout_pool[0])
+    f_size = font_size or 72
+    line_spacing = 12
+    cue_gap = 52 if mode == "long" else 50
+
+    print(f"[{mode}] Loading SRT: {srt_path.name}")
+    cues = parse_srt(srt_path)
+    duration, meta_title, meta_artist = get_audio_metadata(audio_path)
+    final_title = title if title is not None else meta_title
+    final_speaker = speaker if speaker is not None else meta_artist
+    total_frames = int(math.ceil(duration * fps))
+    print(f"[{mode}] Duration: {duration:.2f}s ({total_frames} frames @ {fps}fps), Cues: {len(cues)}, Layouts: {layout_pool}")
+
+    theme = resolve_theme(theme_name, photo_path)
+    print(f"[{mode}] Initializing animated fluid backdrop (theme={theme['label']}, font={Path(font_path).name})...")
+    slots = []
+    for lay_name in layout_pool:
+        _, _, px, py, pw, ph, fy = layout_geometry(mode, lay_name)
+        bd = AnimatedBackdrop(
+            width, height, photo_path,
+            mode=mode, theme=theme, layout=lay_name,
+            title=final_title, speaker=final_speaker, font_path=font_path,
+            portrait_opacity=portrait_opacity,
+        )
+        slots.append((lay_name, bd, px, py, pw, ph, fy))
+
+    print(f"[{mode}] Pre-rendering {len(cues)} subtitle sprites...")
+    layouts = build_cue_layouts(
+        cues,
+        font_path,
+        f_size,
+        base_pane_w,
+        line_spacing,
+        cue_gap,
+        active_rgb=parse_hex_rgb(active_color, (255, 255, 255)),
+        active_opacity=max(0.1, min(1.0, active_opacity)),
+        inactive_rgb=parse_hex_rgb(inactive_color, (96, 94, 96)),
+    )
+
+    use_nvenc = encoder == "nvenc" or (encoder == "auto" and has_nvenc())
+    vcodec_args = (
+        ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "19"]
+        if use_nvenc
+        else ["-c:v", "libx264", "-preset", "fast", "-crf", "18"]
+    )
+    print(f"[{mode}] Video encoder: {'NVIDIA h264_nvenc' if use_nvenc else 'CPU libx264 (fast)'}")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg_cmd = [
+        "ffmpeg", "-y",
+        "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
+        "-i", str(audio_path),
+        *vcodec_args,
+        "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+        str(output_path),
+    ]
+
+    proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
+    assert proc.stdin is not None
+    period = max(5.0, cycle_secs)
+    fade_secs = min(1.2, period * 0.2)
+
+    try:
+        for f_idx in range(total_frames):
+            t = f_idx / fps
+            if len(slots) > 1:
+                slot_idx = int(t // period) % len(slots)
+                within = t - int(t // period) * period
+                lay_a, bd_a, px_a, py_a, pw_a, ph_a, fy_a = slots[slot_idx]
+                if within >= period - fade_secs and t + fade_secs < duration:
+                    alpha = (within - (period - fade_secs)) / fade_secs
+                    alpha = alpha * alpha * (3.0 - 2.0 * alpha)
+                    next_idx = (slot_idx + 1) % len(slots)
+                    lay_b, bd_b, px_b, py_b, pw_b, ph_b, fy_b = slots[next_idx]
+                    is_lr_slide = {lay_a, lay_b} == {"card-left", "card-right"}
+                    if is_lr_slide and bd_a.card_overlay is not None and bd_b.card_overlay is not None:
+                        # Slide card horizontally & slide lyrics pane across the fluid canvas
+                        bg_only = AnimatedBackdrop.render_bg(
+                            type("Tmp", (), {
+                                "theme": bd_a.theme, "lw": bd_a.lw, "lh": bd_a.lh,
+                                "max_dim": bd_a.max_dim, "xx": bd_a.xx, "yy": bd_a.yy,
+                                "vig_mul": bd_a.vig_mul, "width": bd_a.width, "height": bd_a.height,
+                                "grain": bd_a.grain, "layout": "none", "card_overlay": None,
+                            })(),
+                            t,
+                            cycle_secs,
+                        ).convert("RGBA")
+                        # Shift card-left <-> card-right by ~54% of frame width
+                        shift_total = int(round(width * 0.54))
+                        dir_sign = 1 if lay_a == "card-left" else -1
+                        off_a = int(round(dir_sign * shift_total * alpha))
+                        off_b = int(round(-dir_sign * shift_total * (1.0 - alpha)))
+                        card_blend = Image.blend(
+                            Image.new("RGBA", (width, height), (0, 0, 0, 0)),
+                            bd_a.card_overlay,
+                            1.0 - alpha,
+                        )
+                        ov_a = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+                        ov_a.alpha_composite(bd_a.card_overlay, dest=(off_a, 0))
+                        ov_b = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+                        ov_b.alpha_composite(bd_b.card_overlay, dest=(off_b, 0))
+                        bg_only.alpha_composite(Image.blend(ov_a, ov_b, alpha))
+                        cur_px = int(round(px_a + (px_b - px_a) * alpha))
+                        cur_py = int(round(py_a + (py_b - py_a) * alpha))
+                        frame_img = composite_lyrics(
+                            bg_only.convert("RGB"),
+                            layouts, t, cur_px, cur_py, pw_a, ph_a, fy_a,
+                            inactive_base_alpha=inactive_opacity,
+                        )
+                    else:
+                        img_a = composite_lyrics(
+                            bd_a.render_bg(t, cycle_secs),
+                            layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
+                            inactive_base_alpha=inactive_opacity,
+                        )
+                        img_b = composite_lyrics(
+                            bd_b.render_bg(t, cycle_secs),
+                            layouts, t, px_b, py_b, pw_b, ph_b, fy_b,
+                            inactive_base_alpha=inactive_opacity,
+                        )
+                        frame_img = Image.blend(img_a, img_b, alpha)
+                else:
+                    frame_img = composite_lyrics(
+                        bd_a.render_bg(t, cycle_secs),
+                        layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
+                        inactive_base_alpha=inactive_opacity,
+                    )
+            else:
+                _, bd, px, py, pw, ph, fy = slots[0]
+                frame_img = composite_lyrics(
+                    bd.render_bg(t, cycle_secs),
+                    layouts, t, px, py, pw, ph, fy,
+                    inactive_base_alpha=inactive_opacity,
+                )
+
+            proc.stdin.write(frame_img.tobytes())
+
+            if (f_idx + 1) % (fps * 5) == 0 or f_idx + 1 == total_frames:
+                pct = (f_idx + 1) * 100.0 / total_frames
+                print(f"[{mode}] Progress: {f_idx + 1}/{total_frames} ({pct:.1f}%)")
+    finally:
+        proc.stdin.close()
+        ret = proc.wait()
+        if ret != 0:
+            raise RuntimeError(f"ffmpeg exited with code {ret}")
+
+    print(f"[{mode}] Done! Saved to: {output_path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate dhamma-player style ambient lyrics video")
+    parser.add_argument("--audio", required=True, help="Path to audio file (.mp3, .wav, .m4a)")
+    parser.add_argument("--photo", help="Path to photo (if omitted, picks randomly from 02_luangpu_photos)")
+    parser.add_argument("--srt", help="Path to .srt file (if omitted, matches audio stem in 03_srt_sub)")
+    parser.add_argument("--out-dir", default=str(SCRIPT_DIR / "04_vdo_outputs"))
+    parser.add_argument("--mode", choices=["long", "short", "both"], default="both")
+    parser.add_argument(
+        "--theme",
+        default="auto",
+        help="auto (from photo), random, or one of: " + ", ".join(THEMES.keys()),
+    )
+    parser.add_argument("--font", help="Path to .ttf font file")
+    parser.add_argument("--font-family", default="sarabun", choices=["sarabun", "ibm-plex"])
+    parser.add_argument("--font-size", type=int, help="Override font size in px (default: 72)")
+    parser.add_argument(
+        "--layout",
+        default="blend",
+        help="Visual layout or comma-separated list of layouts",
+    )
+    parser.add_argument("--active-color", default="#ffffff")
+    parser.add_argument("--active-opacity", type=float, default=0.72)
+    parser.add_argument("--inactive-color", default="#605e60")
+    parser.add_argument("--inactive-opacity", type=float, default=0.78)
+    parser.add_argument("--portrait-opacity", type=float, default=None)
+    parser.add_argument("--title", help="Episode title shown on card layouts (default: audio title/filename)")
+    parser.add_argument("--speaker", help="Speaker name shown on card layouts (default: audio artist)")
+    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--cycle-secs", type=float, default=45.0, help="Seconds per theme/layout cycle")
+    parser.add_argument("--encoder", choices=["auto", "nvenc", "cpu"], default="auto")
+    parser.add_argument("--out-name", default="", help="Custom output filename stem (without extension)")
+    parser.add_argument("--suffix", default="", help="Optional filename suffix (e.g. _v3)")
+    args = parser.parse_args()
+
+    audio_path = Path(args.audio)
+    base_dir = SCRIPT_DIR
+
+    if args.photo:
+        photo_path = Path(args.photo)
+    else:
+        photos = sorted(
+            p for p in (base_dir / "02_luangpu_photos").iterdir()
+            if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+        )
+        if not photos:
+            raise FileNotFoundError("No photos found in 02_luangpu_photos")
+        photo_path = random.choice(photos)
+
+    if args.srt:
+        srt_path = Path(args.srt)
+    else:
+        srt_path = base_dir / "03_srt_sub" / f"{audio_path.stem}.srt"
+        if not srt_path.exists():
+            raise FileNotFoundError(f"Matching SRT not found: {srt_path}")
+
+    font_path = find_thai_font(args.font, args.font_family)
+    out_dir = Path(args.out_dir)
+
+    out_stem = args.out_name.strip() or audio_path.stem
+    modes = ["long", "short"] if args.mode == "both" else [args.mode]
+    for m in modes:
+        aspect = "16x9" if m == "long" else "1x1"
+        out_path = out_dir / f"{out_stem}{args.suffix}_{aspect}.mp4"
+        generate_video(
+            audio_path=audio_path,
+            photo_path=photo_path,
+            srt_path=srt_path,
+            output_path=out_path,
+            mode=m,
+            theme_name=args.theme,
+            font_path=font_path,
+            font_size=args.font_size,
+            layout=args.layout,
+            title=args.title,
+            speaker=args.speaker,
+            fps=args.fps,
+            cycle_secs=args.cycle_secs,
+            encoder=args.encoder,
+            active_color=args.active_color,
+            active_opacity=args.active_opacity,
+            inactive_color=args.inactive_color,
+            inactive_opacity=args.inactive_opacity,
+            portrait_opacity=args.portrait_opacity,
+        )
+
+
+if __name__ == "__main__":
+    main()

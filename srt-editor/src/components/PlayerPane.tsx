@@ -114,6 +114,7 @@ export function PlayerPane() {
     settings,
   } = useAppStore();
   const t = useT();
+  const showWaveform = settings.showWaveform;
   const workspaceTab = useAppStore((s) => s.workspaceTab);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const activeBlock = findActiveBlock(blocks, currentTime);
@@ -481,7 +482,7 @@ export function PlayerPane() {
             className="media"
             onClick={togglePlay}
           />
-          {workspaceTab === "captions" ? (
+          {workspaceTab === "video" ? (
             <CaptionPreview container={frameRef} />
           ) : (
             activeBlock && (
@@ -550,14 +551,15 @@ export function PlayerPane() {
           </button>
         </div>
       )}
-      <div ref={waveRef} className="waveform" />
-      {!wave && <p className="muted wave-status">{t("player.waveLoading")}</p>}
-      {waveError && (
-        <p className="muted wave-status">
-          {t("player.waveEmpty", { error: waveError })}
-        </p>
-      )}
-      <div className="wave-controls">
+      <div style={{ display: showWaveform ? undefined : "none" }}>
+        <div ref={waveRef} className="waveform" />
+        {!wave && <p className="muted wave-status">{t("player.waveLoading")}</p>}
+        {waveError && (
+          <p className="muted wave-status">
+            {t("player.waveEmpty", { error: waveError })}
+          </p>
+        )}
+        <div className="wave-controls">
         <button onClick={() => zoomBy(1 / ZOOM_STEP)} title={t("player.zoomOut")}>
           −
         </button>
@@ -605,6 +607,7 @@ export function PlayerPane() {
                 : `${Math.round(zoom)} px/s`,
           })}
         </span>
+      </div>
       </div>
     </div>
   );

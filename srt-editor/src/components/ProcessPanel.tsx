@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { X } from "lucide-react";
 import { useAppStore } from "../state/store";
 import { useT } from "../state/useT";
 
@@ -7,6 +8,7 @@ const STATUS_ICON = { info: "·", run: "▸", ok: "✓", err: "✕" } as const;
 /** Detailed live log of every processing step. */
 export function ProcessPanel() {
   const log = useAppStore((s) => s.log);
+  const setShowProcessPanel = useAppStore((s) => s.setShowProcessPanel);
   const endRef = useRef<HTMLDivElement | null>(null);
   const t = useT();
 
@@ -16,7 +18,18 @@ export function ProcessPanel() {
 
   return (
     <aside className="process-panel">
-      <h3>{t("process.title")}</h3>
+      <h3 style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span>{t("process.title")}</span>
+        <button
+          type="button"
+          className="icon-only"
+          onClick={() => setShowProcessPanel(false)}
+          title={t("toolbar.toggleProcessHint")}
+          aria-label={t("toolbar.toggleProcessHint")}
+        >
+          <X size={13} />
+        </button>
+      </h3>
       <div className="process-log">
         {log.length === 0 && <p className="muted">No activity yet.</p>}
         {log.map((e) => (
