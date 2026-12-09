@@ -29,7 +29,12 @@ try:
     import torch
     import torch.nn.functional as F
 
-    HAS_CUDA_TORCH = bool(torch.cuda.is_available())
+    if torch.cuda.is_available():
+        # Smoke-test kernel execution (e.g. RTX 5070/5080 Blackwell requires cu128+).
+        _ = (torch.zeros(1, device="cuda") + 1).item()
+        HAS_CUDA_TORCH = True
+    else:
+        HAS_CUDA_TORCH = False
 except Exception:
     torch = None
     F = None
