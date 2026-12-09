@@ -5,7 +5,7 @@ export function playAlignNotificationSound(times = 1): void {
     for (let i = 0; i < count; i++) {
       window.setTimeout(() => {
         try {
-          const audio = new Audio("/bright-notification.mp3");
+          const audio = new Audio("/notification.mp3");
           audio.volume = 0.8;
           void audio.play().catch(() => {});
         } catch {
