@@ -26,6 +26,101 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 try:
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import (
+        QColor,
+        QFont,
+        QFontDatabase,
+        QFontMetrics,
+        QGuiApplication,
+        QImage,
+        QPainter,
+    )
+
+    HAS_PYQT6 = True
+except Exception:
+    HAS_PYQT6 = False
+
+_QT_APP = None
+_QT_FONT_CACHE: Dict[str, str] = {}
+
+
+def _ensure_qt_font(font_path: str) -> Optional[str]:
+    global _QT_APP
+    if not HAS_PYQT6:
+        return None
+    if _QT_APP is None:
+        _QT_APP = QGuiApplication.instance() or QGuiApplication(["make_video"])
+    if font_path in _QT_FONT_CACHE:
+        return _QT_FONT_CACHE[font_path]
+    fid = QFontDatabase.addApplicationFont(font_path)
+    if fid < 0:
+        return None
+    fams = QFontDatabase.applicationFontFamilies(fid)
+    if not fams:
+        return None
+    _QT_FONT_CACHE[font_path] = fams[0]
+    return fams[0]
+
+
+def make_qt_font(font_path: str, pixel_size: int) -> Optional["QFont"]:
+    fam = _ensure_qt_font(font_path)
+    if not fam:
+        return None
+    qf = QFont(fam)
+    qf.setPixelSize(pixel_size)
+    return qf
+
+
+def draw_lines_rgba(
+    width: int,
+    height: int,
+    lines: List[str],
+    x: int,
+    y_start: int,
+    line_step: int,
+    font_path: str,
+    pixel_size: int,
+    rgba: Tuple[int, int, int, int],
+) -> Image.Image:
+    """Render lines with native Windows DirectWrite/HarfBuzz shaping via PyQt6 when available."""
+    qf = make_qt_font(font_path, pixel_size)
+    if qf is not None:
+        qimg = QImage(width, height, QImage.Format.Format_RGBA8888)
+        qimg.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(qimg)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        painter.setFont(qf)
+        painter.setPen(QColor(rgba[0], rgba[1], rgba[2], rgba[3]))
+        fm = QFontMetrics(qf)
+        ascent = fm.ascent()
+        ty = y_start
+        for ln in lines:
+            painter.drawText(x, ty + ascent, ln)
+            ty += line_step
+        painter.end()
+        ptr = qimg.bits()
+        ptr.setsize(qimg.sizeInBytes())
+        return Image.frombuffer("RGBA", (width, height), bytes(ptr), "raw", "RGBA", 0, 1).copy()
+
+    pil_font = ImageFont.truetype(font_path, pixel_size)
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    ty = y_start
+    for ln in lines:
+        draw.text((x, ty), ln, font=pil_font, fill=rgba)
+        ty += line_step
+    return img
+
+
+def measure_text_width(text: str, pil_font: ImageFont.FreeTypeFont, qfont: Optional["QFont"]) -> float:
+    if qfont is not None:
+        return float(QFontMetrics(qfont).horizontalAdvance(text))
+    return float(pil_font.getlength(text))
+
+
+try:
     import torch
     import torch.nn.functional as F
 
@@ -254,7 +349,12 @@ def split_thai_clusters(text: str) -> List[str]:
     return clusters
 
 
-def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> List[str]:
+def wrap_text(
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    max_width: int,
+    qfont: Optional["QFont"] = None,
+) -> List[str]:
     if not text:
         return [""]
     clusters = split_thai_clusters(text)
@@ -262,7 +362,7 @@ def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> List[s
     current = ""
     for cl in clusters:
         candidate = current + cl
-        if font.getlength(candidate) <= max_width or not current:
+        if measure_text_width(candidate, font, qfont) <= max_width or not current:
             current = candidate
         else:
             last_space = current.rfind(" ")
@@ -732,36 +832,47 @@ def build_cue_layouts(
     inactive_rgb: Tuple[int, int, int] = (96, 94, 96),
 ) -> List[RenderedCueLayout]:
     font = ImageFont.truetype(font_path, font_size)
-    active_font = ImageFont.truetype(font_path, int(round(font_size * 1.045)))
+    qfont = make_qt_font(font_path, font_size)
+    active_px = int(round(font_size * 1.045))
     layouts: List[RenderedCueLayout] = []
     cur_y = 0.0
 
     blur_levels = [1.3, 1.7, 2.2, 2.7, 3.2]
-    pad = 24
+    pad = 28
 
     for cue in cues:
-        wrapped = wrap_text(cue.text, font, pane_width - pad * 2)
+        wrapped = wrap_text(cue.text, font, pane_width - pad * 2, qfont=qfont)
         line_h = int(font_size * 1.32)
         block_h = len(wrapped) * line_h + max(0, len(wrapped) - 1) * line_spacing
         sprite_h = block_h + pad * 2
 
         # Inactive lines: smoky dark gray with stronger blur
-        base_sprite = Image.new("RGBA", (pane_width, sprite_h), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(base_sprite)
-        ty = pad
-        for ln in wrapped:
-            draw.text((pad, ty), ln, font=font, fill=(inactive_rgb[0], inactive_rgb[1], inactive_rgb[2], 225))
-            ty += line_h + line_spacing
+        base_sprite = draw_lines_rgba(
+            pane_width,
+            sprite_h,
+            wrapped,
+            pad,
+            pad,
+            line_h + line_spacing,
+            font_path,
+            font_size,
+            (inactive_rgb[0], inactive_rgb[1], inactive_rgb[2], 225),
+        )
 
         # Active sprite (scaled 1.045x, dreamy translucent glow + 1.3px blur)
         a_line_h = int(font_size * 1.045 * 1.32)
         a_block_h = len(wrapped) * a_line_h + max(0, len(wrapped) - 1) * line_spacing
-        raw_active = Image.new("RGBA", (pane_width, a_block_h + pad * 2), (0, 0, 0, 0))
-        adraw = ImageDraw.Draw(raw_active)
-        aty = pad
-        for ln in wrapped:
-            adraw.text((pad, aty), ln, font=active_font, fill=(active_rgb[0], active_rgb[1], active_rgb[2], 255))
-            aty += a_line_h + line_spacing
+        raw_active = draw_lines_rgba(
+            pane_width,
+            a_block_h + pad * 2,
+            wrapped,
+            pad,
+            pad,
+            a_line_h + line_spacing,
+            font_path,
+            active_px,
+            (active_rgb[0], active_rgb[1], active_rgb[2], 255),
+        )
 
         # Stronger dreamy outer glow + 1.3px soft blur
         glow_layer = raw_active.filter(ImageFilter.GaussianBlur(radius=10.0))
