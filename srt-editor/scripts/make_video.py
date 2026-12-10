@@ -568,7 +568,8 @@ def resolve_theme(theme_name: str, photo_path: Path) -> dict:
     if len(parts) > 1:
         keys = [p for p in parts if p in THEMES]
         if keys:
-            return {"label": f"cycle ({len(keys)} themes)", "cycle_keys": keys}
+            random.shuffle(keys)
+            return {"label": f"cycle ({len(keys)} themes, shuffled)", "cycle_keys": keys}
     single = parts[0] if parts else "amber"
     if single == "auto":
         return extract_theme_from_photo(photo_path)
@@ -577,7 +578,9 @@ def resolve_theme(theme_name: str, photo_path: Path) -> dict:
         print(f"Random theme selected: {key} ({THEMES[key]['label']})")
         return THEMES[key]
     if single == "cycle":
-        return {"label": "cycle (all 14 themes)", "cycle_keys": list(THEMES.keys())}
+        keys = list(THEMES.keys())
+        random.shuffle(keys)
+        return {"label": "cycle (all 14 themes, shuffled)", "cycle_keys": keys}
     if single in THEMES:
         return THEMES[single]
     return THEMES["amber"]
@@ -2033,8 +2036,14 @@ def generate_video(
     intro_cue: int = 2,
     photo_paths: Optional[List[Path]] = None,
 ):
-    photos_list = photo_paths if photo_paths else [photo_path]
-    first_photo = photos_list[0]
+    raw_photos = photo_paths if photo_paths else [photo_path]
+    first_photo = raw_photos[0]
+    if len(raw_photos) > 1:
+        rest_photos = list(raw_photos[1:])
+        random.shuffle(rest_photos)
+        photos_list = [first_photo, *rest_photos]
+    else:
+        photos_list = [first_photo]
     parts = [p.strip() for p in layout.split(",") if p.strip()]
     if len(parts) > 1:
         layout_pool = parts

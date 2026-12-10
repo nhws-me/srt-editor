@@ -34,7 +34,7 @@ import {
   type AmbientFontId,
   type AmbientStyleConfig,
 } from "../lib/ambient/types";
-import { pickPhotoForIndex } from "../lib/ambient/batch";
+import { buildBatchPhotoList } from "../lib/ambient/batch";
 import { BatchVideoDialog } from "./BatchVideoDialog";
 
 const PHOTO_EXT = ["jpg", "jpeg", "png", "webp"];
@@ -622,7 +622,7 @@ export function VideoTab() {
           if (useAppStore.getState().videoStopRequested) break;
           const cur = selectedBatch[i];
           const stem = fileStem(cur.path);
-          const chosenPhoto = pickPhotoForIndex(
+          const chosenPhoto = buildBatchPhotoList(
             cur.path,
             i,
             batchPhotoSingle,
@@ -995,6 +995,7 @@ export function VideoTab() {
                     }
                     disabled={running}
                   >
+                    <option value={20}>20 วินาที</option>
                     <option value={30}>30 วินาที</option>
                     <option value={45}>45 วินาที</option>
                     <option value={60}>60 วินาที</option>

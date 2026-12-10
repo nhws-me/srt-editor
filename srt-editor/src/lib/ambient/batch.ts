@@ -81,3 +81,25 @@ export function pickPhotoForIndex(
   }
   return singlePhoto;
 }
+
+/**
+ * Build a `|`-separated photo list for `make_video.py`: keeps the matched/pinned
+ * first photo at index 0, and shuffles all remaining photos from `photoPool`.
+ */
+export function buildBatchPhotoList(
+  mediaPath: string,
+  idx: number,
+  singlePhoto: string,
+  photoPool: string[],
+  rng: () => number = Math.random,
+): string {
+  const first = pickPhotoForIndex(mediaPath, idx, singlePhoto, photoPool);
+  if (!first) return "";
+  if (photoPool.length <= 1) return first;
+  const rest = photoPool.filter((p) => p !== first);
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
+  }
+  return [first, ...rest].join("|");
+}
