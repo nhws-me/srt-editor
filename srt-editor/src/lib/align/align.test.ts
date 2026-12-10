@@ -136,3 +136,18 @@ describe("extendBlocksToNextStart", () => {
     expect(blocks[2].end).toBeCloseTo(71.0, 3);
   });
 });
+
+describe("long audio alignment stability", () => {
+  it("handles huge unmatched spans (m*n > 4_000_000) without stack overflow", () => {
+    const lines = Array.from({ length: 140 }, () => "ธรรมะ สติ สมาธิ ปัญญา บุญ");
+    const words: TimedWord[] = Array.from({ length: 6500 }, (_, i) => ({
+      word: "ธรรมะ",
+      start: i * 0.8,
+      end: i * 0.8 + 0.5,
+    }));
+    const blocks = alignTranscriptToWords(lines, words, 5400);
+    expect(blocks).toHaveLength(140);
+    expect(blocks[0].start).toBeGreaterThanOrEqual(0);
+    expect(blocks[blocks.length - 1].end).toBeGreaterThan(0);
+  });
+});

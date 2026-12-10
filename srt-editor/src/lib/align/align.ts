@@ -167,15 +167,37 @@ function alignTokenSequences(a: string[], b: FlatWord[]): number[] {
       const b0 = anchors[k].bj;
       const b1 = anchors[k + 1].bj;
       if (a1 <= a0 || b1 <= b0) continue;
-      // If a segment between anchors is still huge, subdivide proportionally.
-      if ((a1 - a0) * (b1 - b0) > 4_000_000) {
-        const stepA = 800;
+      // If a segment between anchors is still huge, subdivide proportionally
+      // and guarantee both dimensions shrink so recursion always terminates.
+      const lenA = a1 - a0;
+      const lenB = b1 - b0;
+      if (lenA * lenB > 4_000_000) {
+        if (lenA <= 1) {
+          let bestJ = b0;
+          let bestSim = -1;
+          for (let j = b0; j < b1; j++) {
+            const sim = tokenSimilarity(a[a0], b[j].norm);
+            if (sim > bestSim) {
+              bestSim = sim;
+              bestJ = j;
+            }
+          }
+          if (bestSim >= 0.45) matchOf[a0] = bestJ;
+          continue;
+        }
+        const stepA = Math.max(1, Math.min(400, Math.floor(lenA / 2)));
         for (let s0 = a0; s0 < a1; s0 += stepA) {
           const s1 = Math.min(a1, s0 + stepA);
-          const ratio0 = (s0 - a0) / (a1 - a0);
-          const ratio1 = (s1 - a0) / (a1 - a0);
-          const sb0 = Math.max(b0, b0 + Math.floor(ratio0 * (b1 - b0)) - 80);
-          const sb1 = Math.min(b1, b0 + Math.ceil(ratio1 * (b1 - b0)) + 80);
+          const ratio0 = (s0 - a0) / lenA;
+          const ratio1 = (s1 - a0) / lenA;
+          const maxB = Math.max(100, Math.floor(3_500_000 / Math.max(1, s1 - s0)));
+          let sb0 = Math.max(b0, b0 + Math.floor(ratio0 * lenB) - 80);
+          let sb1 = Math.min(b1, b0 + Math.ceil(ratio1 * lenB) + 80);
+          if (sb1 - sb0 > maxB) {
+            const mid = Math.floor((sb0 + sb1) / 2);
+            sb0 = Math.max(b0, mid - Math.floor(maxB / 2));
+            sb1 = Math.min(b1, sb0 + maxB);
+          }
           const sub = alignTokenSequences(a.slice(s0, s1), b.slice(sb0, sb1));
           for (let x = 0; x < sub.length; x++) {
             if (sub[x] !== -1) matchOf[s0 + x] = sb0 + sub[x];
