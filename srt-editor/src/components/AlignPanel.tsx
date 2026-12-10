@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   CheckCircle2,
   ChevronDown,
@@ -14,7 +15,8 @@ import {
 import { useAppStore } from "../state/store";
 import { useT } from "../state/useT";
 import { toast } from "../state/toasts";
-import { readTextFile } from "../lib/audio/tauri";
+import { readTextFile, saveTextFile } from "../lib/audio/tauri";
+import { blocksToSrt } from "../lib/srt/generate";
 import { parseTranscriptLines } from "../lib/align/align";
 import {
   applyGlossaryReplacements,
@@ -50,6 +52,7 @@ export function AlignPanel() {
   const setShowBatchAlign = useAppStore((s) => s.setShowBatchAlign);
   const [showGlossary, setShowGlossary] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [savedSrtModalPath, setSavedSrtModalPath] = useState<string | null>(null);
   const [alignSettings, setAlignSettings] = useState<AlignmentSettings>(
     settings.alignment,
   );
@@ -153,6 +156,15 @@ export function AlignPanel() {
         },
       );
       setBlocks(blocks);
+      const autoSrtPath = mediaPath.replace(/\.[^.\\/]+$/, "") + ".srt";
+      try {
+        await saveTextFile(autoSrtPath, blocksToSrt(blocks));
+        appendLog(`Auto-saved ${autoSrtPath} (${blocks.length} blocks)`, "ok");
+        setSavedSrtModalPath(autoSrtPath);
+      } catch (saveErr) {
+        const saveMsg = saveErr instanceof Error ? saveErr.message : String(saveErr);
+        appendLog(`Auto-save .srt failed: ${saveMsg}`, "err");
+      }
       if (alignSettings.notifySound ?? true) {
         playAlignNotificationSound();
       }
@@ -213,6 +225,18 @@ export function AlignPanel() {
             rows={5}
             value={transcript}
             onChange={(e) => setTranscript(e.target.value)}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              const file = Array.from(e.dataTransfer?.files ?? []).find((f) =>
+                /\.txt$/i.test(f.name),
+              );
+              if (!file) return;
+              e.preventDefault();
+              void file.text().then((content) => {
+                setTranscript(content);
+                toast.ok(`นำเข้าไฟล์บทพูด: ${file.name}`);
+              });
+            }}
             placeholder={t("align.transcriptPlaceholder")}
             disabled={running}
           />
@@ -431,6 +455,58 @@ export function AlignPanel() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {savedSrtModalPath && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setSavedSrtModalPath(null)}
+        >
+          <div className="modal modal-narrow" onClick={(e) => e.stopPropagation()}>
+            <h2>
+              <CheckCircle2 size={18} style={{ color: "var(--ok)" }} />{" "}
+              บันทึกจับคู่บทพูดกับเสียงเสร็จแล้ว!
+            </h2>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 6,
+                margin: "8px 0 14px",
+                padding: "10px 12px",
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+                background: "var(--bg-raised)",
+                fontSize: 13,
+              }}
+            >
+              <div>
+                <strong>ชื่อไฟล์:</strong>{" "}
+                {savedSrtModalPath.split(/[\\/]/).pop()}
+              </div>
+              <div className="muted" style={{ wordBreak: "break-all" }}>
+                <strong>ในโฟลเดอร์:</strong>{" "}
+                {savedSrtModalPath.replace(/[\\/][^\\/]+$/, "")}
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button
+                type="button"
+                onClick={() => void revealItemInDir(savedSrtModalPath)}
+              >
+                <FolderOpen size={14} /> เปิดโฟลเดอร์
+              </button>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="primary"
+                onClick={() => setSavedSrtModalPath(null)}
+              >
+                ปิด
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>

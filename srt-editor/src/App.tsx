@@ -6,7 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { DEFAULT_SETTINGS, hydrateSettings, useAppStore } from "./state/store";
 import { openPath } from "./state/openFiles";
 import { useT } from "./state/useT";
-import { checkFfmpeg } from "./lib/audio/tauri";
+import { checkFfmpeg, readTextFile } from "./lib/audio/tauri";
 import { dbVersion } from "./lib/db/projects";
 import { AUDIO_EXT, VIDEO_EXT, firstOpenable } from "./lib/media/kind";
 import { APP_VERSION } from "./lib/version";
@@ -150,8 +150,22 @@ function App() {
         setDragging(false);
         if (payload.type !== "drop") return;
         const path = firstOpenable(payload.paths);
+        const txtPath = payload.paths.find((p) => /\.txt$/i.test(p));
         if (path) void openPath(path);
-        else appendLog(`Nothing to open in ${payload.paths.length} dropped item(s)`, "err");
+        if (txtPath) {
+          void readTextFile(txtPath)
+            .then((content) => {
+              useAppStore.getState().setAlignTranscript(content);
+              useAppStore.getState().setWorkspaceTab("blocks");
+              toast.ok(`นำเข้าไฟล์บทพูด: ${txtPath.split(/[\\/]/).pop()}`);
+            })
+            .catch((e) => {
+              appendLog(`Failed to read .txt: ${e}`, "err");
+            });
+        }
+        if (!path && !txtPath) {
+          appendLog(`Nothing to open in ${payload.paths.length} dropped item(s)`, "err");
+        }
       })
       .then((fn) => {
         // The listener may resolve after the effect has been torn down.
