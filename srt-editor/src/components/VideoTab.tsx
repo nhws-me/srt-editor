@@ -60,6 +60,8 @@ const LAYOUTS_16X9 = [
   { id: "blend", label: "ภาพขอบฟุ้งกลืนฉากหลัง (blend)" },
   { id: "card-left", label: "การ์ดขอบมนด้านซ้าย (card-left)" },
   { id: "card-right", label: "การ์ดขอบมนด้านขวา (card-right)" },
+  { id: "card-top", label: "การ์ดใหญ่ด้านบน (card-top)" },
+  { id: "mini-top", label: "การ์ดเล็กด้านบน (mini-top)" },
 ];
 
 const LAYOUTS_1X1 = [

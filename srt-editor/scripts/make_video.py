@@ -826,15 +826,17 @@ class AnimatedBackdrop:
                 max_w = int(width * 0.38)
                 _render_meta_text(center_x - max_w // 2, ty, max_w, center=center_x)
             elif layout == "mini-top":
-                card_size = 132
-                card_img = make_rounded_card(photo_path, card_size, radius=16)
+                card_size = 152 if mode == "long" else 132
+                card_img = make_rounded_card(photo_path, card_size, radius=18 if mode == "long" else 16)
                 pad = 24
-                cx, cy = 54, 48
+                cx = int(width * 0.18) if mode == "long" else 54
+                cy = 56 if mode == "long" else 48
                 overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
-                tx = cx + card_size + 28
-                ty = cy + 16
+                tx = cx + card_size + (32 if mode == "long" else 28)
+                ty = cy + (26 if mode == "long" else 16)
                 self.text_anchor = (tx, ty)
-                _render_meta_text(tx, ty, max(200, width - tx - 48))
+                max_w = max(200, (int(width * 0.82) if mode == "long" else width - 48) - tx)
+                _render_meta_text(tx, ty, max_w)
             elif layout == "card-top":
                 if mode == "vertical":
                     card_size = 520
@@ -852,13 +854,14 @@ class AnimatedBackdrop:
                     card_size = 420
                     card_img = make_rounded_card(photo_path, card_size, radius=22)
                     pad = 24
-                    cx, cy = 54, 48
+                    cx = int(width * 0.18) if mode == "long" else 54
+                    cy = 52 if mode == "long" else 48
                     overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
-                    tx = cx + card_size + 36
-                    max_w = max(200, width - tx - 48)
+                    tx = cx + card_size + (40 if mode == "long" else 36)
+                    max_w = max(200, (int(width * 0.82) if mode == "long" else width - 48) - tx)
                     t_lines = wrap_text(title, t_font, max_w, qfont=t_qfont) if title else []
                     s_lines = wrap_text(speaker, s_font, max_w, qfont=s_qfont) if speaker else []
-                    total_h = len(t_lines) * t_step + (4 + len(s_lines) * s_step if s_lines else 0)
+                    total_h = len(t_lines) * t_step + (10 + len(s_lines) * s_step if s_lines else 0)
                     ty = max(cy + 12, cy + card_size - total_h - 12)
                     self.text_anchor = (tx, ty)
                     _render_meta_text(tx, ty, max_w)
@@ -1506,13 +1509,24 @@ def layout_geometry(mode: str, eff_layout: str) -> Tuple[int, int, int, int, int
         if eff_layout == "card-right":
             pane_x, pane_y = int(width * 0.04), int(height * 0.05)
             pane_w, pane_h = int(width * 0.52), int(height * 0.90)
+            focus_y = 0.42
         elif eff_layout == "card-left":
             pane_x, pane_y = int(width * 0.43), int(height * 0.05)
             pane_w, pane_h = int(width * 0.52), int(height * 0.90)
+            focus_y = 0.42
+        elif eff_layout == "mini-top":
+            pane_x, pane_y = int(width * 0.18), int(height * 0.22)
+            pane_w, pane_h = int(width * 0.64), int(height * 0.74)
+            focus_y = 0.20
+        elif eff_layout == "card-top":
+            pane_x, pane_y = int(width * 0.18), int(height * 0.48)
+            pane_w, pane_h = int(width * 0.64), int(height * 0.48)
+            focus_y = 0.22
         else:  # blend
             pane_x, pane_y = int(width * 0.45), int(height * 0.05)
             pane_w, pane_h = int(width * 0.52), int(height * 0.90)
-        return width, height, pane_x, pane_y, pane_w, pane_h, 0.42
+            focus_y = 0.42
+        return width, height, pane_x, pane_y, pane_w, pane_h, focus_y
     elif mode == "vertical":
         width, height = 1080, 1920
         if eff_layout == "mini-top":
@@ -1691,7 +1705,8 @@ def generate_video(
     else:
         layout_pool = [parts[0] if parts else "blend"]
 
-    width, height, _, _, base_pane_w, _, _ = layout_geometry(mode, layout_pool[0])
+    width, height, _, _, _, _, _ = layout_geometry(mode, layout_pool[0])
+    base_pane_w = min(layout_geometry(mode, lay)[4] for lay in layout_pool)
     f_size = font_size or 72
     line_spacing = 12
     cue_gap = 52 if mode == "long" else 50
@@ -1784,7 +1799,7 @@ def generate_video(
     proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
     period = max(5.0, cycle_secs)
-    fade_secs = min(1.2, period * 0.2)
+    fade_secs = min(2.4, period * 0.28)
 
     try:
         for f_idx in range(total_frames):
