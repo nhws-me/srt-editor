@@ -242,7 +242,12 @@ wav_path, model_name, device, compute_type, _batch_str, lang, init_prompt = sys.
 if compute_type == "auto":
     compute_type = "float16" if device == "cuda" else "default"
 model = WhisperModel(model_name, device=device, compute_type=compute_type)
-kwargs = {"word_timestamps": True}
+kwargs = {
+    "word_timestamps": True,
+    "beam_size": 3,
+    "vad_filter": True,
+    "vad_parameters": {"threshold": 0.35, "min_silence_duration_ms": 500},
+}
 if lang.strip():
     kwargs["language"] = lang.strip()
 if init_prompt.strip():
