@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   alignTranscriptToSegments,
   alignTranscriptToWords,
+  extendBlocksToNextStart,
   parseTranscriptLines,
 } from "../align/align";
 import { alignWhisperHttp, alignWhisperLocal } from "../align/client";
@@ -83,10 +84,11 @@ export async function runForcedAlignment(
       "run",
     );
 
-    const blocks =
+    const rawBlocks =
       out.words.length > 0
         ? alignTranscriptToWords(lines, out.words, out.durationSec)
         : alignTranscriptToSegments(lines, out.segments, out.durationSec);
+    const blocks = extendBlocksToNextStart(rawBlocks, 0.1);
 
     cb.onProgress?.({ pct: 100, label: "เสร็จเรียบร้อย" });
     cb.log(`Done: ${blocks.length} aligned subtitle block(s)`, "ok");

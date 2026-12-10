@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   alignTranscriptToSegments,
   alignTranscriptToWords,
+  extendBlocksToNextStart,
   parseTranscriptLines,
   splitLineToCues,
   tokenizeForAlignment,
@@ -117,5 +118,21 @@ describe("alignTranscriptToSegments", () => {
     expect(blocks[0].start).toBeGreaterThanOrEqual(1.0);
     expect(blocks[0].end).toBeLessThanOrEqual(blocks[1].start);
     expect(blocks[1].end).toBeLessThanOrEqual(5.1);
+  });
+});
+
+describe("extendBlocksToNextStart", () => {
+  it("extends each cue end to 0.1s before the next cue start without shrinking close cues", () => {
+    const blocks = extendBlocksToNextStart(
+      [
+        { id: "1", start: 59.4, end: 67.4, text: "First" },
+        { id: "2", start: 69.5, end: 69.8, text: "Second" },
+        { id: "3", start: 69.85, end: 71.0, text: "Third" },
+      ],
+      0.1,
+    );
+    expect(blocks[0].end).toBeCloseTo(69.4, 3);
+    expect(blocks[1].end).toBeCloseTo(69.8, 3);
+    expect(blocks[2].end).toBeCloseTo(71.0, 3);
   });
 });

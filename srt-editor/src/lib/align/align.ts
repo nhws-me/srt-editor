@@ -378,6 +378,28 @@ export function alignTranscriptToWords(
 }
 
 /**
+ * Extend each block's `end` up to `next.start - gapSec` (default 0.1s) so
+ * subtitles stay on screen until right before the next sentence begins,
+ * without ever shrinking existing cues or overlapping the next cue.
+ */
+export function extendBlocksToNextStart(
+  blocks: SubtitleBlock[],
+  gapSec = 0.1,
+): SubtitleBlock[] {
+  if (blocks.length <= 1) return blocks;
+  const safeGap = Math.max(0, gapSec);
+  return blocks.map((b, i) => {
+    if (i >= blocks.length - 1) return b;
+    const nextStart = blocks[i + 1].start;
+    const targetEnd = Math.round((nextStart - safeGap) * 1000) / 1000;
+    if (targetEnd > b.end && targetEnd <= nextStart) {
+      return { ...b, end: targetEnd };
+    }
+    return b;
+  });
+}
+
+/**
  * Fallback alignment when a Whisper endpoint returns only segment-level
  * timestamps without `words`. Expands each segment into proportional
  * pseudo-words and runs `alignTranscriptToWords`.
