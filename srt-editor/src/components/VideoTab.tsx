@@ -334,6 +334,8 @@ function AspectConfigCard({
 export function VideoTab() {
   const [showTech, setShowTech] = useState(false);
   const [showBatchVideo, setShowBatchVideo] = useState(false);
+  const [showPhotoList, setShowPhotoList] = useState(false);
+  const [photoFilter, setPhotoFilter] = useState("");
   const [completedFiles, setCompletedFiles] = useState<string[]>([]);
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState<{ ok: boolean; text: string } | null>(
@@ -813,37 +815,93 @@ export function VideoTab() {
       )}
 
       {!isBatchMode && effectivePhotos.length > 1 && (
-        <div className="video-photo-chips">
-          {effectivePhotos.map((p, idx) => (
-            <span
-              key={p}
-              className={`video-photo-chip ${idx === 0 ? "is-first" : ""}`}
-            >
-              <span>
-                {idx === 0 ? "📌 รูปแรก: " : `${idx + 1}. `}
-                {p.split(/[\\/]/).pop()}
-              </span>
-              {idx > 0 && (
-                <button
-                  type="button"
-                  disabled={running}
-                  onClick={() =>
-                    setPhotos([p, ...effectivePhotos.filter((x) => x !== p)])
-                  }
-                >
-                  ตั้งเป็นรูปแรก
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={running}
-                onClick={() => setPhotos(effectivePhotos.filter((x) => x !== p))}
-              >
-                ×
-              </button>
+        <>
+          <div className="video-photo-summary">
+            <span className="video-photo-chip is-first">
+              📌 รูปแรก: {effectivePhotos[0].split(/[\\/]/).pop()}
             </span>
-          ))}
-        </div>
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => setShowPhotoList((v) => !v)}
+            >
+              {showPhotoList
+                ? `ซ่อนรายการรูป (${effectivePhotos.length})`
+                : `ดู/เปลี่ยนรูปแรก (${effectivePhotos.length} รูป)`}
+            </button>
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => {
+                setPhotos([]);
+                setShowPhotoList(false);
+                setPhotoFilter("");
+              }}
+            >
+              ล้างรูป
+            </button>
+          </div>
+          {showPhotoList && (
+            <div className="video-photo-drawer">
+              {effectivePhotos.length > 6 && (
+                <input
+                  type="text"
+                  value={photoFilter}
+                  onChange={(e) => setPhotoFilter(e.target.value)}
+                  placeholder="ค้นหาชื่อรูป..."
+                  style={{ maxWidth: 260 }}
+                />
+              )}
+              <div className="video-photo-chips">
+                {effectivePhotos
+                  .filter((p) => {
+                    const q = photoFilter.trim().toLowerCase();
+                    if (!q) return true;
+                    return (p.split(/[\\/]/).pop() ?? p)
+                      .toLowerCase()
+                      .includes(q);
+                  })
+                  .map((p) => {
+                    const idx = effectivePhotos.indexOf(p);
+                    return (
+                      <span
+                        key={p}
+                        className={`video-photo-chip ${idx === 0 ? "is-first" : ""}`}
+                      >
+                        <span>
+                          {idx === 0 ? "📌 รูปแรก: " : `${idx + 1}. `}
+                          {p.split(/[\\/]/).pop()}
+                        </span>
+                        {idx > 0 && (
+                          <button
+                            type="button"
+                            disabled={running}
+                            onClick={() =>
+                              setPhotos([
+                                p,
+                                ...effectivePhotos.filter((x) => x !== p),
+                              ])
+                            }
+                          >
+                            ตั้งเป็นรูปแรก
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={running}
+                          onClick={() =>
+                            setPhotos(effectivePhotos.filter((x) => x !== p))
+                          }
+                        >
+                          ×
+                        </button>
+                      </span>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {isBatchMode && (

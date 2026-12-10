@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import unicodedata
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -1007,21 +1008,43 @@ class AnimatedBackdrop:
                 self.card_alpha = None
 
         self.gpu_ready = False
+        self._gpu_overlay_loaded = False
+        self.p_luma_t = None
+        self.p_alpha_t = None
+        self.card_rgb_t = None
+        self.card_alpha_t = None
         if HAS_CUDA_TORCH and torch is not None:
             try:
-                dev = torch.device("cuda")
                 self.xx_t, self.yy_t, self.vig_mul_t, self.grain_t = _get_shared_gpu_grids(
                     width, height, self.lw, self.lh
                 )
-                if layout == "blend":
-                    self.p_luma_t = torch.from_numpy(self.p_luma).to(dev)
-                    self.p_alpha_t = torch.from_numpy(self.p_alpha).to(dev)
-                elif layout != "none" and self.card_bbox is not None and self.card_rgb is not None and self.card_alpha is not None:
-                    self.card_rgb_t = torch.from_numpy(self.card_rgb).to(dev)
-                    self.card_alpha_t = torch.from_numpy(self.card_alpha).to(dev)
                 self.gpu_ready = True
             except Exception:
                 self.gpu_ready = False
+
+    def ensure_gpu_overlay(self) -> None:
+        """Lazily upload this slot's portrait/card tensors to GPU only when active."""
+        if self._gpu_overlay_loaded or not HAS_CUDA_TORCH or torch is None:
+            return
+        dev = torch.device("cuda")
+        if self.layout == "blend":
+            self.p_luma_t = torch.from_numpy(self.p_luma).to(dev)
+            self.p_alpha_t = torch.from_numpy(self.p_alpha).to(dev)
+        elif self.layout != "none" and self.card_bbox is not None and self.card_rgb is not None and self.card_alpha is not None:
+            self.card_rgb_t = torch.from_numpy(self.card_rgb).to(dev)
+            self.card_alpha_t = torch.from_numpy(self.card_alpha).to(dev)
+        self._gpu_overlay_loaded = True
+
+    def release_gpu_overlay(self) -> None:
+        """Free this slot's portrait/card GPU tensors when switching to another slot."""
+        self.p_luma_t = None
+        self.p_alpha_t = None
+        self.card_rgb_t = None
+        self.card_alpha_t = None
+        for attr in tuple(vars(self)):
+            if attr.startswith("_gpu_trans_"):
+                setattr(self, attr, None)
+        self._gpu_overlay_loaded = False
 
     def render_bg_gpu(self, t: float, cycle_secs: float = 45.0, apply_overlay: bool = True):
         dev = torch.device("cuda")
@@ -1056,14 +1079,15 @@ class AnimatedBackdrop:
         out = (up.squeeze(0).permute(1, 2, 0) + self.grain_t).clamp(0.0, 255.0)
 
         if apply_overlay:
-            if self.layout == "blend":
+            self.ensure_gpu_overlay()
+            if self.layout == "blend" and self.p_luma_t is not None and self.p_alpha_t is not None:
                 y1, y2 = self.py, self.py + self.ph
                 x1, x2 = self.px, self.px + self.pw
                 bg_patch = out[y1:y2, x1:x2]
                 bg_luma = (0.299 * bg_patch[..., 0:1] + 0.587 * bg_patch[..., 1:2] + 0.114 * bg_patch[..., 2:3])
                 lum_patch = (bg_patch + (self.p_luma_t - bg_luma)).clamp(0.0, 255.0)
                 out[y1:y2, x1:x2] = (bg_patch * (1.0 - self.p_alpha_t) + lum_patch * self.p_alpha_t).clamp(0.0, 255.0)
-            elif self.card_bbox is not None and hasattr(self, "card_rgb_t"):
+            elif self.card_bbox is not None and self.card_rgb_t is not None and self.card_alpha_t is not None:
                 x1, y1, x2, y2 = self.card_bbox
                 patch = out[y1:y2, x1:x2]
                 out[y1:y2, x1:x2] = (patch * (1.0 - self.card_alpha_t) + self.card_rgb_t * self.card_alpha_t).clamp(0.0, 255.0)
@@ -1134,9 +1158,7 @@ class RenderedCueLayout:
     lines: List[str]
     y_center: float
     height: int
-    sprites: dict  # blur_level -> Image (RGBA)
-    active_sprite: Image.Image  # scaled 1.045x for active line
-    sprite_np: dict  # blur_level -> (rgb_f32, alpha_f32)
+    sprite_np: dict
     active_rgb: np.ndarray
     active_alpha: np.ndarray
     active_x_min: int
@@ -1145,6 +1167,24 @@ class RenderedCueLayout:
     active_rgb_t: object = None
     active_alpha_t: object = None
     line_bands: Optional[List[Tuple[int, int, int, int, float, float]]] = None
+    sprite_height: int = 0
+    active_height: int = 0
+    font_path: str = ""
+    font_size: int = 0
+    pane_width: int = 0
+    line_spacing: int = 0
+    active_opacity: float = 0.72
+    active_color: Tuple[int, int, int] = (255, 255, 255)
+    inactive_color: Tuple[int, int, int] = (96, 94, 96)
+    lazy_cpu: bool = False
+
+
+_CPU_LAYOUT_ASSET_CACHE = OrderedDict()
+_CPU_LAYOUT_ASSET_CACHE_BYTES = 0
+_CPU_LAYOUT_ASSET_CACHE_LIMIT = 128 * 1024 * 1024
+_GPU_LAYOUT_ASSET_CACHE = OrderedDict()
+_GPU_LAYOUT_ASSET_CACHE_BYTES = 0
+_GPU_LAYOUT_ASSET_CACHE_LIMIT = 512 * 1024 * 1024
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -1197,6 +1237,8 @@ def build_cue_layouts(
     active_rgb: Tuple[int, int, int] = (255, 255, 255),
     active_opacity: float = 0.72,
     inactive_rgb: Tuple[int, int, int] = (96, 94, 96),
+    use_gpu: bool = True,
+    lazy_cpu: bool = False,
 ) -> List[RenderedCueLayout]:
     font = ImageFont.truetype(font_path, font_size)
     qfont = make_qt_font(font_path, font_size)
@@ -1245,12 +1287,11 @@ def build_cue_layouts(
             (active_rgb[0], active_rgb[1], active_rgb[2], 255),
         )
 
-        sprites = {}
         sprite_np = {}
         sprite_gpu = None
         act_rgb_t = None
         act_alp_t = None
-        if HAS_CUDA_TORCH and torch is not None:
+        if not lazy_cpu and use_gpu and HAS_CUDA_TORCH and torch is not None:
             try:
                 dev = torch.device("cuda")
                 base_nchw = (
@@ -1292,13 +1333,19 @@ def build_cue_layouts(
                 x_min = int(nz_cols[0].item()) if nz_cols.numel() > 0 else 0
                 x_max = int(nz_cols[-1].item()) if nz_cols.numel() > 0 else 0
 
-                active_sprite = raw_active
                 act_rgb = np.empty((0, 0, 3), dtype=np.float32)
                 act_alp = np.empty((0, 0, 1), dtype=np.float32)
             except Exception:
                 sprite_gpu = None
 
-        if sprite_gpu is None:
+        if lazy_cpu:
+            act_arr = np.asarray(raw_active, dtype=np.uint8)
+            col_has_text = np.where(act_arr[..., 3].max(axis=0) > 10)[0]
+            x_min = int(col_has_text[0]) if len(col_has_text) > 0 else 0
+            x_max = int(col_has_text[-1]) if len(col_has_text) > 0 else 0
+            act_rgb = np.empty((0, 0, 3), dtype=np.uint8)
+            act_alp = np.empty((0, 0, 1), dtype=np.uint8)
+        elif sprite_gpu is None:
             # CPU Pillow fallback
             glow_layer = raw_active.filter(ImageFilter.GaussianBlur(radius=10.0))
             g_arr = np.asarray(glow_layer, dtype=np.float32).copy()
@@ -1311,18 +1358,22 @@ def build_cue_layouts(
             soft_text = Image.fromarray(t_arr.astype(np.uint8), mode="RGBA")
 
             active_sprite = Image.alpha_composite(glow_layer, soft_text)
-            for bl in blur_levels:
-                bl_img = base_sprite.filter(ImageFilter.GaussianBlur(radius=bl))
-                sprites[bl] = bl_img
-                bl_arr = np.asarray(bl_img, dtype=np.float32)
-                sprite_np[bl] = (bl_arr[..., :3].copy(), (bl_arr[..., 3:4] / 255.0).copy())
+            if not lazy_cpu:
+                for bl in blur_levels:
+                    bl_img = base_sprite.filter(ImageFilter.GaussianBlur(radius=bl))
+                    bl_arr = np.asarray(bl_img, dtype=np.uint8).copy()
+                    sprite_np[bl] = (bl_arr[..., :3], bl_arr[..., 3:4])
 
-            act_arr = np.asarray(active_sprite, dtype=np.float32)
+            act_arr = np.asarray(active_sprite, dtype=np.uint8)
             col_has_text = np.where(act_arr[..., 3].max(axis=0) > 10)[0]
             x_min = int(col_has_text[0]) if len(col_has_text) > 0 else 0
             x_max = int(col_has_text[-1]) if len(col_has_text) > 0 else 0
-            act_rgb = act_arr[..., :3].copy()
-            act_alp = (act_arr[..., 3:4] / 255.0).copy()
+            if lazy_cpu:
+                act_rgb = np.empty((0, 0, 3), dtype=np.uint8)
+                act_alp = np.empty((0, 0, 1), dtype=np.uint8)
+            else:
+                act_rgb = act_arr[..., :3].copy()
+                act_alp = act_arr[..., 3:4].copy()
 
         y_center = cur_y + block_h / 2.0
         spr_total_h = a_block_h + pad * 2
@@ -1339,7 +1390,7 @@ def build_cue_layouts(
                 bx0 = int(band_cols[0].item()) if band_cols.numel() > 0 else x_min
                 bx1 = int(band_cols[-1].item()) if band_cols.numel() > 0 else x_max
             else:
-                band_cols = np.where(act_alp[ry0:ry1, :, 0].max(axis=0) > (10.0 / 255.0))[0]
+                band_cols = np.where(act_arr[ry0:ry1, :, 3].max(axis=0) > 10)[0]
                 bx0 = int(band_cols[0]) if len(band_cols) > 0 else x_min
                 bx1 = int(band_cols[-1]) if len(band_cols) > 0 else x_max
             ws = acc_w / total_w
@@ -1353,8 +1404,6 @@ def build_cue_layouts(
                 lines=wrapped,
                 y_center=y_center,
                 height=block_h,
-                sprites=sprites,
-                active_sprite=active_sprite,
                 sprite_np=sprite_np,
                 active_rgb=act_rgb,
                 active_alpha=act_alp,
@@ -1364,11 +1413,182 @@ def build_cue_layouts(
                 active_rgb_t=act_rgb_t,
                 active_alpha_t=act_alp_t,
                 line_bands=line_bands,
+                sprite_height=sprite_h,
+                active_height=spr_total_h,
+                font_path=font_path,
+                font_size=font_size,
+                pane_width=pane_width,
+                line_spacing=line_spacing,
+                active_opacity=active_opacity,
+                active_color=active_rgb,
+                inactive_color=inactive_rgb,
+                lazy_cpu=lazy_cpu,
             )
         )
         cur_y += block_h + cue_gap
 
     return layouts
+
+
+def _clear_cpu_layout_asset_cache() -> None:
+    global _CPU_LAYOUT_ASSET_CACHE_BYTES
+    _CPU_LAYOUT_ASSET_CACHE.clear()
+    _CPU_LAYOUT_ASSET_CACHE_BYTES = 0
+
+
+def _get_cpu_layout_assets(layout: RenderedCueLayout):
+    global _CPU_LAYOUT_ASSET_CACHE_BYTES
+    key = id(layout)
+    cached = _CPU_LAYOUT_ASSET_CACHE.get(key)
+    if cached is not None:
+        _CPU_LAYOUT_ASSET_CACHE.move_to_end(key)
+        return cached[1]
+
+    pad = 28
+    active_px = int(round(layout.font_size * 1.045))
+    active_font = ImageFont.truetype(layout.font_path, active_px)
+    line_height = int(layout.font_size * 1.32)
+    active_line_height = int(layout.font_size * 1.045 * 1.32)
+    base_sprite = draw_lines_rgba(
+        layout.pane_width,
+        layout.sprite_height,
+        layout.lines,
+        pad,
+        pad,
+        line_height + layout.line_spacing,
+        layout.font_path,
+        layout.font_size,
+        (*layout.inactive_color, 225),
+    )
+    raw_active = draw_lines_rgba(
+        layout.pane_width,
+        layout.active_height,
+        layout.lines,
+        pad,
+        pad,
+        active_line_height + layout.line_spacing,
+        layout.font_path,
+        active_px,
+        (*layout.active_color, 255),
+    )
+
+    glow = raw_active.filter(ImageFilter.GaussianBlur(radius=10.0))
+    glow.putalpha(glow.getchannel("A").point(lambda value: int(value * 0.38)))
+    soft = raw_active.filter(ImageFilter.GaussianBlur(radius=1.3))
+    soft.putalpha(soft.getchannel("A").point(lambda value: int(value * layout.active_opacity)))
+    active = np.asarray(Image.alpha_composite(glow, soft), dtype=np.uint8).copy()
+
+    sprites = {}
+    for blur in (1.3, 1.7, 2.2, 2.7, 3.2):
+        image = base_sprite.filter(ImageFilter.GaussianBlur(radius=blur))
+        rgba = np.asarray(image, dtype=np.uint8).copy()
+        sprites[blur] = (rgba[..., :3], rgba[..., 3:4])
+
+    assets = (sprites, active[..., :3], active[..., 3:4])
+    size_bytes = sum(array.nbytes for pair in sprites.values() for array in pair)
+    size_bytes += assets[1].nbytes + assets[2].nbytes
+    _CPU_LAYOUT_ASSET_CACHE[key] = (layout, assets, size_bytes)
+    _CPU_LAYOUT_ASSET_CACHE_BYTES += size_bytes
+    while (
+        _CPU_LAYOUT_ASSET_CACHE_BYTES > _CPU_LAYOUT_ASSET_CACHE_LIMIT
+        and len(_CPU_LAYOUT_ASSET_CACHE) > 1
+    ):
+        _, (_, _, removed_bytes) = _CPU_LAYOUT_ASSET_CACHE.popitem(last=False)
+        _CPU_LAYOUT_ASSET_CACHE_BYTES -= removed_bytes
+    return assets
+
+
+def _clear_gpu_layout_asset_cache() -> None:
+    global _GPU_LAYOUT_ASSET_CACHE_BYTES
+    _GPU_LAYOUT_ASSET_CACHE.clear()
+    _GPU_LAYOUT_ASSET_CACHE_BYTES = 0
+
+
+def _get_gpu_layout_assets(layout: RenderedCueLayout):
+    global _GPU_LAYOUT_ASSET_CACHE_BYTES
+    key = id(layout)
+    cached = _GPU_LAYOUT_ASSET_CACHE.get(key)
+    if cached is not None:
+        _GPU_LAYOUT_ASSET_CACHE.move_to_end(key)
+        return cached[1]
+
+    pad = 28
+    active_px = int(round(layout.font_size * 1.045))
+    line_height = int(layout.font_size * 1.32)
+    active_line_height = int(layout.font_size * 1.045 * 1.32)
+    base_sprite = draw_lines_rgba(
+        layout.pane_width,
+        layout.sprite_height,
+        layout.lines,
+        pad,
+        pad,
+        line_height + layout.line_spacing,
+        layout.font_path,
+        layout.font_size,
+        (*layout.inactive_color, 225),
+    )
+    raw_active = draw_lines_rgba(
+        layout.pane_width,
+        layout.active_height,
+        layout.lines,
+        pad,
+        pad,
+        active_line_height + layout.line_spacing,
+        layout.font_path,
+        active_px,
+        (*layout.active_color, 255),
+    )
+    dev = torch.device("cuda")
+    base_nchw = (
+        torch.from_numpy(np.asarray(base_sprite, dtype=np.float32))
+        .to(dev)
+        .permute(2, 0, 1)
+        .unsqueeze(0)
+    )
+    sprites = {}
+    for blur in (1.3, 1.7, 2.2, 2.7, 3.2):
+        blurred = _gpu_gaussian_blur_nchw(base_nchw, blur).squeeze(0).permute(1, 2, 0)
+        sprites[blur] = (
+            blurred[..., :3].contiguous(),
+            (blurred[..., 3:4] / 255.0).clamp(0.0, 1.0).contiguous(),
+        )
+
+    raw_nchw = (
+        torch.from_numpy(np.asarray(raw_active, dtype=np.float32))
+        .to(dev)
+        .permute(2, 0, 1)
+        .unsqueeze(0)
+    )
+    glow = _gpu_gaussian_blur_nchw(raw_nchw, 10.0).squeeze(0).permute(1, 2, 0)
+    glow_rgb = glow[..., :3]
+    glow_alpha = (glow[..., 3:4] / 255.0 * 0.38).clamp(0.0, 1.0)
+    soft = _gpu_gaussian_blur_nchw(raw_nchw, 1.3).squeeze(0).permute(1, 2, 0)
+    soft_rgb = soft[..., :3]
+    soft_alpha = (soft[..., 3:4] / 255.0 * layout.active_opacity).clamp(0.0, 1.0)
+    active_alpha = (soft_alpha + glow_alpha * (1.0 - soft_alpha)).clamp(0.0, 1.0)
+    active_rgb = (
+        (soft_rgb * soft_alpha + glow_rgb * glow_alpha * (1.0 - soft_alpha))
+        / active_alpha.clamp(min=1e-6)
+    ).clamp(0.0, 255.0).contiguous()
+    active_alpha = active_alpha.contiguous()
+    assets = (sprites, active_rgb, active_alpha)
+    size_bytes = sum(
+        tensor.numel() * tensor.element_size()
+        for pair in sprites.values()
+        for tensor in pair
+    )
+    size_bytes += sum(
+        tensor.numel() * tensor.element_size() for tensor in (active_rgb, active_alpha)
+    )
+    _GPU_LAYOUT_ASSET_CACHE[key] = (layout, assets, size_bytes)
+    _GPU_LAYOUT_ASSET_CACHE_BYTES += size_bytes
+    while (
+        _GPU_LAYOUT_ASSET_CACHE_BYTES > _GPU_LAYOUT_ASSET_CACHE_LIMIT
+        and len(_GPU_LAYOUT_ASSET_CACHE) > 1
+    ):
+        _, (_, _, removed_bytes) = _GPU_LAYOUT_ASSET_CACHE.popitem(last=False)
+        _GPU_LAYOUT_ASSET_CACHE_BYTES -= removed_bytes
+    return assets
 
 
 def ease_out_cubic(t: float) -> float:
@@ -1481,20 +1701,19 @@ def composite_lyrics_gpu(
     active_idx, focus_idx, scroll_y, sweep_pct = compute_timeline_state(t, layouts)
     target_screen_y = pane_h * focus_y_offset
     if layouts and 0 <= focus_idx < len(layouts):
-        f_h = layouts[focus_idx].active_rgb_t.shape[0]
+        f_h = layouts[focus_idx].active_height
         min_center_y = min(pane_h * 0.5, f_h / 2.0 + 4.0)
         if target_screen_y < min_center_y:
             target_screen_y = min_center_y
 
     for i, lay in enumerate(layouts):
         if i == active_idx:
-            spr_h = lay.active_rgb_t.shape[0]
+            spr_h = lay.active_height
             sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr_h / 2.0))
             if sprite_top + spr_h <= 0 or sprite_top >= pane_h:
                 continue
 
-            rgb = lay.active_rgb_t
-            alp = lay.active_alpha_t
+            _, rgb, alp = _get_gpu_layout_assets(lay)
             bands = lay.line_bands or [(0, spr_h, lay.active_x_min, lay.active_x_max, 0.0, 1.0)]
             if lay.active_x_max > lay.active_x_min:
                 rgb = rgb.clone()
@@ -1544,12 +1763,13 @@ def composite_lyrics_gpu(
             dist = abs(i - focus_idx)
             alpha = max(inactive_base_alpha * 0.48, inactive_base_alpha - dist * 0.08)
             blur = 1.3 if dist == 0 else (1.7 if dist == 1 else (2.2 if dist == 2 else (2.7 if dist == 3 else 3.2)))
-            rgb, alp = lay.sprite_gpu[blur]
-            spr_h = rgb.shape[0]
+            spr_h = lay.sprite_height
             sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr_h / 2.0))
             if sprite_top + spr_h <= 0 or sprite_top >= pane_h:
                 continue
 
+            sprite_gpu, _, _ = _get_gpu_layout_assets(lay)
+            rgb, alp = sprite_gpu[blur]
             center_y = sprite_top + spr_h / 2.0
             if center_y < pane_h * 0.18:
                 alpha *= max(0.0, center_y / (pane_h * 0.18))
@@ -1593,25 +1813,30 @@ def composite_lyrics_arr(
     active_idx, focus_idx, scroll_y, sweep_pct = compute_timeline_state(t, layouts)
     target_screen_y = pane_h * focus_y_offset
     if layouts and 0 <= focus_idx < len(layouts):
-        f_h = layouts[focus_idx].active_rgb.shape[0]
+        focus_layout = layouts[focus_idx]
+        f_h = focus_layout.active_height if focus_layout.lazy_cpu else focus_layout.active_rgb.shape[0]
         min_center_y = min(pane_h * 0.5, f_h / 2.0 + 4.0)
         if target_screen_y < min_center_y:
             target_screen_y = min_center_y
 
     for i, lay in enumerate(layouts):
         if i == active_idx:
-            spr_h = lay.active_rgb.shape[0]
+            spr_h = lay.active_height if lay.lazy_cpu else lay.active_rgb.shape[0]
             sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr_h / 2.0))
             if sprite_top + spr_h <= 0 or sprite_top >= pane_h:
                 continue
 
-            rgb = lay.active_rgb
-            alp = lay.active_alpha
+            if lay.lazy_cpu:
+                _, active_rgb, active_alpha = _get_cpu_layout_assets(lay)
+            else:
+                active_rgb, active_alpha = lay.active_rgb, lay.active_alpha
+            rgb = active_rgb.astype(np.float32)
+            alp = active_alpha.astype(np.float32)
+            if active_alpha.dtype == np.uint8:
+                alp /= 255.0
             bands = lay.line_bands or [(0, spr_h, lay.active_x_min, lay.active_x_max, 0.0, 1.0)]
             if lay.active_x_max > lay.active_x_min:
-                rgb = rgb.copy()
-                alp = alp.copy()
-                xs = np.arange(lay.active_rgb.shape[1], dtype=np.float32)
+                xs = np.arange(rgb.shape[1], dtype=np.float32)
                 cue_taper = 1.0 if sweep_pct <= 0.62 else max(0.0, (1.0 - sweep_pct) / 0.38)
                 cue_taper = (cue_taper * cue_taper * (3.0 - 2.0 * cue_taper)) ** 1.4
                 for ry0, ry1, bx0, bx1, ws, we in bands:
@@ -1656,12 +1881,18 @@ def composite_lyrics_arr(
             dist = abs(i - focus_idx)
             alpha = max(inactive_base_alpha * 0.48, inactive_base_alpha - dist * 0.08)
             blur = 1.3 if dist == 0 else (1.7 if dist == 1 else (2.2 if dist == 2 else (2.7 if dist == 3 else 3.2)))
-            rgb, alp = lay.sprite_np[blur]
-            spr_h = rgb.shape[0]
+            spr_h = lay.sprite_height if lay.lazy_cpu else lay.sprite_np[blur][0].shape[0]
             sprite_top = int(round(target_screen_y + (lay.y_center - scroll_y) - spr_h / 2.0))
             if sprite_top + spr_h <= 0 or sprite_top >= pane_h:
                 continue
 
+            if lay.lazy_cpu:
+                sprite_np, _, _ = _get_cpu_layout_assets(lay)
+            else:
+                sprite_np = lay.sprite_np
+            rgb_u8, alp_u8 = sprite_np[blur]
+            rgb = rgb_u8.astype(np.float32)
+            alp = alp_u8.astype(np.float32) / 255.0
             center_y = sprite_top + spr_h / 2.0
             if center_y < pane_h * 0.18:
                 alpha *= max(0.0, center_y / (pane_h * 0.18))
@@ -1915,6 +2146,8 @@ def _render_layout_transition_gpu(
     alpha: float,
 ):
     out = bg_t.clone()
+    bd_a.ensure_gpu_overlay()
+    bd_b.ensure_gpu_overlay()
     _ensure_gpu_transition_assets(bd_a)
     _ensure_gpu_transition_assets(bd_b)
     ax, ay, aw, ah = bd_a.photo_rect
@@ -2036,6 +2269,10 @@ def generate_video(
     intro_cue: int = 2,
     photo_paths: Optional[List[Path]] = None,
 ):
+    global _GPU_LAYOUT_ASSET_CACHE_LIMIT
+    _clear_cpu_layout_asset_cache()
+    _clear_gpu_layout_asset_cache()
+    _GPU_LAYOUT_ASSET_CACHE_LIMIT = 512 * 1024 * 1024
     raw_photos = photo_paths if photo_paths else [photo_path]
     first_photo = raw_photos[0]
     if len(raw_photos) > 1:
@@ -2106,7 +2343,7 @@ def generate_video(
         )
         print(f"[{mode}] Intro card enabled (cue #{cue_idx + 1}): 0.00s -> {intro_end:.2f}s (morph starts at {intro_trans_start:.2f}s)")
 
-    print(f"[{mode}] Pre-rendering {len(cues)} subtitle sprites...")
+    print(f"[{mode}] Preparing layout metadata for {len(cues)} subtitle cues...")
     distinct_widths = sorted({s[4] for s in slots})
     layouts_by_w: Dict[int, List[RenderedCueLayout]] = {}
     for pw in distinct_widths:
@@ -2120,16 +2357,57 @@ def generate_video(
             active_rgb=parse_hex_rgb(active_color, (255, 255, 255)),
             active_opacity=max(0.1, min(1.0, active_opacity)),
             inactive_rgb=parse_hex_rgb(inactive_color, (96, 94, 96)),
+            use_gpu=False,
+            lazy_cpu=True,
         )
     layouts = layouts_by_w[distinct_widths[0]]
 
-    use_nvenc = encoder == "nvenc" or (encoder == "auto" and has_nvenc())
+    low_cuda_memory = False
     use_gpu_render = (
         HAS_CUDA_TORCH
         and all(s[1].gpu_ready for s in slots)
-        and (len(layouts) == 0 or layouts[0].sprite_gpu is not None)
+    )
+    if use_gpu_render:
+        free_bytes, _ = torch.cuda.mem_get_info(0)
+        required_bytes = max(1024**3, width * height * 3 * 4 * 8)
+        if free_bytes < required_bytes:
+            low_cuda_memory = True
+            use_gpu_render = False
+        else:
+            _GPU_LAYOUT_ASSET_CACHE_LIMIT = min(
+                512 * 1024 * 1024,
+                free_bytes - required_bytes,
+            )
+    if HAS_CUDA_TORCH and not use_gpu_render:
+        if low_cuda_memory:
+            print(
+                f"[{mode}] Low CUDA memory ({free_bytes / 1024**2:.0f} MiB free; "
+                f"{required_bytes / 1024**2:.0f} MiB recommended); falling back to NumPy CPU rendering."
+            )
+        else:
+            print(f"[{mode}] CUDA assets unavailable; falling back to NumPy CPU rendering.")
+        backdrops = {id(s[1]): s[1] for s in slots}
+        if intro_bd is not None:
+            backdrops[id(intro_bd)] = intro_bd
+        for backdrop in backdrops.values():
+            for attr in tuple(vars(backdrop)):
+                if attr.endswith("_t"):
+                    setattr(backdrop, attr, None)
+            backdrop.gpu_ready = False
+        _clear_gpu_layout_asset_cache()
+        _SHARED_GPU_GRID_CACHE.clear()
+        _GAUSSIAN_KERNEL_CACHE.clear()
+        _clear_cpu_layout_asset_cache()
+        torch.cuda.empty_cache()
+    use_nvenc = encoder == "nvenc" or (
+        encoder == "auto" and use_gpu_render and has_nvenc()
     )
     print(f"[{mode}] Frame renderer: {'PyTorch CUDA (' + torch.cuda.get_device_name(0) + ')' if use_gpu_render else 'NumPy CPU'}")
+    if use_gpu_render:
+        print(
+            f"[{mode}] Lazy GPU subtitle cache: "
+            f"{_GPU_LAYOUT_ASSET_CACHE_LIMIT / 1024**2:.0f} MiB maximum."
+        )
     vcodec_args = (
         ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "19"]
         if use_nvenc
@@ -2154,6 +2432,8 @@ def generate_video(
     period = max(5.0, cycle_secs)
     fade_secs = min(2.4, period * 0.28)
 
+    last_gpu_slot_idx: Optional[int] = None
+    intro_released = False
     try:
         for f_idx in range(total_frames):
             t = f_idx / fps
@@ -2191,7 +2471,13 @@ def generate_video(
                         blended = morphed_bg.astype(np.float32) * (1.0 - alpha) + sub_arr.astype(np.float32) * alpha
                         frame_bytes = np.clip(blended, 0, 255).astype(np.uint8).tobytes()
             elif len(slots) > 1:
+                if intro_bd is not None and not intro_released:
+                    intro_bd.release_gpu_overlay()
+                    intro_released = True
                 slot_idx = int(t // period) % len(slots)
+                if last_gpu_slot_idx is not None and last_gpu_slot_idx != slot_idx:
+                    slots[last_gpu_slot_idx][1].release_gpu_overlay()
+                last_gpu_slot_idx = slot_idx
                 within = t - int(t // period) * period
                 lay_a, bd_a, px_a, py_a, pw_a, ph_a, fy_a = slots[slot_idx]
                 if within >= period - fade_secs and t + fade_secs < duration:

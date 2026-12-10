@@ -7,6 +7,7 @@ Rules for all agents:
 4. Only one agent should own a task at a time — don't start a task already **In Progress**
 
 ## In Progress
+- [ ] **T-068** — Keep Ambient Video Maker on GPU with bounded lazy subtitle-sprite caching _(copilot, 2026-12-11)_
 - [ ] **T-061** — Batch Queue + OneDrive Files On-Demand space-saving + `.txt` transcript export + $10/month API budget guard _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
 - [ ] **T-027** — Extracted WAV chunks are written to a timestamped dir under the system temp dir and never removed — every run leaks the whole audio track. Clean up after generation, or purge old `srt-editor/*` dirs at startup _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
 
@@ -41,6 +42,7 @@ Rules for all agents:
 - [ ] **T-038** — Resizable height for the player in the `top` layout (only width is resizable today)
 
 ## Done
+- [x] **T-067** — Prevent Ambient Video Maker GPU/CPU memory exhaustion by checking available VRAM and using a bounded lazy CPU sprite cache when GPU rendering is unavailable _(copilot, 2026-12-10)_
 - [x] **T-065** — Ambient Video Maker integration: bundled `scripts/make_video.py` + Thai fonts (`Sarabun`, `IBMPlexSansThai`), Rust `check_ambient_python` & `render_ambient_video` commands with live progress, and `AmbientVideoDialog` UI (`src/components/AmbientVideoDialog.tsx`, `src-tauri/src/ambient.rs`) _(antigravity, 2026-12-09)_
 - [x] **T-064** — Sermon-Transcriber integration: Windows `nvidia/*/bin` CUDA DLL auto-discovery & `BatchedInferencePipeline` GPU profiles in `align.rs`/`AlignDialog`, plus block selection checkboxes and `export_audio_clips` (`src/lib/audio/clips.ts`, `src-tauri/src/clips.rs`, `src/components/ClipsDialog.tsx`) _(antigravity, 2026-12-09)_
 - [x] **T-063** — Forced Alignment: import existing `.txt` transcript + audio/video to align timestamps and generate `.srt` locally via `faster-whisper` (Python/CUDA/CPU) or local Whisper HTTP endpoint (`/audio/transcriptions`), using 0 API tokens (`src/lib/align/`, `src-tauri/src/align.rs`, `src/components/AlignDialog.tsx`) _(antigravity, 2026-12-09)_

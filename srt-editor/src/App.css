@@ -2266,6 +2266,34 @@ input[type="checkbox"] {
   background: var(--bg);
 }
 
+.video-photo-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 12px;
+}
+
+.video-photo-drawer {
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.video-photo-drawer .video-photo-chips {
+  padding: 0;
+  border-bottom: none;
+  background: transparent;
+}
+
 .video-photo-chip {
   display: inline-flex;
   align-items: center;
