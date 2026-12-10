@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Clock, Redo2, Search, Undo2 } from "lucide-react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { Captions, Clock, FileVideo, Redo2, Search, Undo2 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { DEFAULT_SETTINGS, hydrateSettings, useAppStore } from "./state/store";
@@ -7,11 +8,12 @@ import { openPath } from "./state/openFiles";
 import { useT } from "./state/useT";
 import { checkFfmpeg } from "./lib/audio/tauri";
 import { dbVersion } from "./lib/db/projects";
-import { firstOpenable } from "./lib/media/kind";
+import { AUDIO_EXT, VIDEO_EXT, firstOpenable } from "./lib/media/kind";
 import { APP_VERSION } from "./lib/version";
 import { applyTheme } from "./lib/theme";
 import { toast } from "./state/toasts";
 import { Toolbar } from "./components/Toolbar";
+import { ExportMenu } from "./components/ExportMenu";
 import { PlayerPane } from "./components/PlayerPane";
 import { ProcessPanel } from "./components/ProcessPanel";
 import { BlockList } from "./components/BlockList";
@@ -38,6 +40,7 @@ function App() {
   const showProcessPanel = useAppStore((s) => s.settings.showProcessPanel);
   const mediaHeight = useAppStore((s) => s.settings.mediaHeight);
   const mediaUrl = useAppStore((s) => s.mediaUrl);
+  const mediaPath = useAppStore((s) => s.mediaPath);
   const workspaceTab = useAppStore((s) => s.workspaceTab);
   const setWorkspaceTab = useAppStore((s) => s.setWorkspaceTab);
   const showBatchAlign = useAppStore((s) => s.showBatchAlign);
@@ -160,6 +163,30 @@ function App() {
     };
   }, [appendLog]);
 
+  const pickMedia = async () => {
+    const path = await open({
+      multiple: false,
+      filters: [
+        { name: "Media", extensions: [...VIDEO_EXT, ...AUDIO_EXT] },
+        { name: "Video", extensions: VIDEO_EXT },
+        { name: "Audio", extensions: AUDIO_EXT },
+      ],
+    });
+    if (typeof path === "string") await openPath(path);
+  };
+
+  const pickSrt = async () => {
+    const path = await open({
+      multiple: false,
+      filters: [
+        { name: "Subtitles", extensions: ["srt", "vtt"] },
+        { name: "SubRip", extensions: ["srt"] },
+        { name: "WebVTT", extensions: ["vtt"] },
+      ],
+    });
+    if (typeof path === "string") await openPath(path);
+  };
+
   return (
     <div
       className={`app layout-${layout}`}
@@ -172,8 +199,8 @@ function App() {
       }
     >
       <Toolbar />
-      {workspaceTab !== "video" && <PlayerPane />}
-      {layout === "top" && mediaUrl && (
+      {workspaceTab === "audio" && <PlayerPane />}
+      {workspaceTab === "audio" && layout === "top" && mediaUrl && (
         <Splitter
           className="splitter-player"
           cssVar="--media-h"
@@ -187,93 +214,85 @@ function App() {
           onCommit={(px) => setPaneWidth("mediaHeight", px)}
         />
       )}
-      <Splitter
-        className="splitter-sidebar"
-        cssVar="--sidebar-w"
-        width={sidebarWidth}
-        min={240}
-        max={900}
-        defaultWidth={DEFAULT_SETTINGS.sidebarWidth}
-        direction={1}
-        title="Player column width"
-        onCommit={(px) => setPaneWidth("sidebarWidth", px)}
-      />
+      {workspaceTab === "audio" && (
+        <Splitter
+          className="splitter-sidebar"
+          cssVar="--sidebar-w"
+          width={sidebarWidth}
+          min={240}
+          max={900}
+          defaultWidth={DEFAULT_SETTINGS.sidebarWidth}
+          direction={1}
+          title="Player column width"
+          onCommit={(px) => setPaneWidth("sidebarWidth", px)}
+        />
+      )}
       <div className="body">
         <div className="workspace">
-          <div className="workspace-tabs tabs" role="tablist">
-            <button
-              role="tab"
-              aria-selected={workspaceTab === "blocks"}
-              className={workspaceTab === "blocks" ? "tab current" : "tab"}
-              onClick={() => setWorkspaceTab("blocks")}
-            >
-              {t("workspace.subtitles")}
-            </button>
-            <button
-              role="tab"
-              aria-selected={workspaceTab === "audio"}
-              className={workspaceTab === "audio" ? "tab current" : "tab"}
-              onClick={() => setWorkspaceTab("audio")}
-            >
-              {t("workspace.audio")}
-            </button>
-            <button
-              role="tab"
-              aria-selected={workspaceTab === "video"}
-              className={workspaceTab === "video" ? "tab current" : "tab"}
-              onClick={() => setWorkspaceTab("video")}
-            >
-              {t("workspace.video")}
-            </button>
-            <span className="spacer" />
-            <button
-              className="icon-only"
-              disabled={undoLabel === null}
-              title={
-                undoLabel
-                  ? t("tools.undoWhat", { what: t(undoLabel) })
-                  : t("tools.undo")
-              }
-              aria-label={t("tools.undo")}
-              onClick={() => undo()}
-            >
-              <Undo2 size={14} />
-            </button>
-            <button
-              className="icon-only"
-              disabled={redoLabel === null}
-              title={
-                redoLabel
-                  ? t("tools.redoWhat", { what: t(redoLabel) })
-                  : t("tools.redo")
-              }
-              aria-label={t("tools.redo")}
-              onClick={() => redo()}
-            >
-              <Redo2 size={14} />
-            </button>
-            <button
-              className="icon-only"
-              disabled={!hasBlocks}
-              title={t("tools.findReplace")}
-              aria-label={t("tools.findReplace")}
-              onClick={() => {
-                setWorkspaceTab("blocks");
-                setShowFind((v) => !v);
-              }}
-            >
-              <Search size={14} />
-            </button>
-            <button
-              className="icon-only"
-              disabled={!hasBlocks}
-              title={t("tools.timing")}
-              aria-label={t("tools.timing")}
-              onClick={() => setShowTiming(true)}
-            >
-              <Clock size={14} />
-            </button>
-          </div>
+          {workspaceTab === "blocks" && (
+            <div className="workspace-tabs subtitle-actions-bar">
+              <button onClick={pickMedia}>
+                <FileVideo size={14} /> {t("toolbar.openMedia")}
+              </button>
+              {mediaPath && (
+                <span className="muted step-file" title={mediaPath}>
+                  {mediaPath.split(/[\\/]/).pop()}
+                </span>
+              )}
+              <button onClick={pickSrt} title={t("toolbar.openSrtHint")}>
+                <Captions size={14} /> {t("toolbar.openSrt")}
+              </button>
+              <ExportMenu />
+              <span className="spacer" />
+              <button
+                className="icon-only"
+                disabled={undoLabel === null}
+                title={
+                  undoLabel
+                    ? t("tools.undoWhat", { what: t(undoLabel) })
+                    : t("tools.undo")
+                }
+                aria-label={t("tools.undo")}
+                onClick={() => undo()}
+              >
+                <Undo2 size={14} />
+              </button>
+              <button
+                className="icon-only"
+                disabled={redoLabel === null}
+                title={
+                  redoLabel
+                    ? t("tools.redoWhat", { what: t(redoLabel) })
+                    : t("tools.redo")
+                }
+                aria-label={t("tools.redo")}
+                onClick={() => redo()}
+              >
+                <Redo2 size={14} />
+              </button>
+              <button
+                className="icon-only"
+                disabled={!hasBlocks}
+                title={t("tools.findReplace")}
+                aria-label={t("tools.findReplace")}
+                onClick={() => {
+                  setWorkspaceTab("blocks");
+                  setShowFind((v) => !v);
+                }}
+              >
+                <Search size={14} />
+              </button>
+              <button
+                className="icon-only"
+                disabled={!hasBlocks}
+                title={t("tools.timing")}
+                aria-label={t("tools.timing")}
+                onClick={() => setShowTiming(true)}
+              >
+                <Clock size={14} />
+              </button>
+            </div>
+          )}
           {showFind && workspaceTab === "blocks" && (
             <FindReplaceBar onClose={() => setShowFind(false)} />
           )}

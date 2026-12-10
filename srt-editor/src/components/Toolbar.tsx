@@ -1,30 +1,21 @@
 import { lazy, Suspense, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
 import {
   AudioWaveform,
-  Captions,
   Columns2,
-  FileVideo,
+  Film,
   Info,
-  Loader2,
   Moon,
   PanelRight,
   PanelTop,
+  Scissors,
   Settings as SettingsIcon,
-  Sparkles,
-  Square,
+  Subtitles,
   Sun,
 } from "lucide-react";
 import { useAppStore } from "../state/store";
-import { toast } from "../state/toasts";
 import { useT } from "../state/useT";
 import { resolveTheme } from "../lib/theme";
-import { openPath } from "../state/openFiles";
-import { generateBlocks } from "../lib/pipeline/generate";
-import { cancelAcp } from "../lib/transcribe/acp";
-import { AUDIO_EXT, VIDEO_EXT } from "../lib/media/kind";
 import { APP_VERSION } from "../lib/version";
-import { ExportMenu } from "./ExportMenu";
 import { AboutDialog } from "./AboutDialog";
 import { OpProgress } from "./OpProgress";
 
@@ -40,97 +31,46 @@ export function Toolbar() {
   const [showSettings, setShowSettings] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
 
-  const pickMedia = async () => {
-    const path = await open({
-      multiple: false,
-      filters: [
-        { name: "Media", extensions: [...VIDEO_EXT, ...AUDIO_EXT] },
-        { name: "Video", extensions: VIDEO_EXT },
-        { name: "Audio", extensions: AUDIO_EXT },
-      ],
-    });
-    if (typeof path === "string") await openPath(path);
-  };
-
-  const pickSrt = async () => {
-    const path = await open({
-      multiple: false,
-      filters: [
-        { name: "Subtitles", extensions: ["srt", "vtt"] },
-        { name: "SubRip", extensions: ["srt"] },
-        { name: "WebVTT", extensions: ["vtt"] },
-      ],
-    });
-    if (typeof path === "string") await openPath(path);
-  };
-
-  const generate = async () => {
-    if (!store.mediaPath || store.generating) return;
-    store.setGenerating(true);
-    store.setProgress(null);
-    try {
-      const blocks = await generateBlocks(store.mediaPath, store.settings, {
-        log: store.appendLog,
-        progress: (done, total) => store.setProgress({ done, total }),
-      });
-      store.setBlocks(blocks);
-      toast.ok(t("toast.generateDone", { count: blocks.length }));
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      store.appendLog(`Generation failed: ${message}`, "err");
-      toast.err(t("toast.generateFailed", { error: message }));
-    } finally {
-      store.setGenerating(false);
-      store.setProgress(null);
-    }
-  };
-
-  const busy = store.generating || store.translating;
-
   return (
-    <header className="toolbar">
+    <header className="toolbar toolbar-with-tabs">
       <img className="app-logo" src="/logo-srt-editor.png" alt={t("app.name")} />
       <span className="app-title">
         <small className="app-version" title={t("toolbar.version")}>
           v{APP_VERSION}
         </small>
       </span>
-      <button onClick={pickMedia}>
-        <FileVideo size={14} /> {t("toolbar.openMedia")}
-      </button>
-      <button
-        onClick={generate}
-        disabled={!store.mediaPath || busy}
-        className="primary"
-      >
-        {store.generating ? (
-          <Loader2 size={14} className="spin" />
-        ) : (
-          <Sparkles size={14} />
-        )}
-        {store.generating
-          ? store.progress
-            ? t("toolbar.transcribing", {
-                done: store.progress.done,
-                total: store.progress.total,
-              })
-            : t("toolbar.working")
-          : t("toolbar.generate")}
-      </button>
-      {store.generating && store.settings.transcription.provider === "acp" && (
+      <nav className="folder-tabs" role="tablist" aria-label="Workspace">
         <button
-          className="danger"
-          onClick={() => void cancelAcp()}
-          title={t("toolbar.stopAcpHint")}
+          role="tab"
+          aria-selected={store.workspaceTab === "blocks"}
+          className={
+            store.workspaceTab === "blocks" ? "folder-tab current" : "folder-tab"
+          }
+          onClick={() => store.setWorkspaceTab("blocks")}
         >
-          <Square size={13} /> {t("toolbar.stop")}
+          <Subtitles size={14} /> {t("workspace.subtitles")}
         </button>
-      )}
-      <span className="toolbar-sep" aria-hidden="true" />
-      <button onClick={pickSrt} title={t("toolbar.openSrtHint")}>
-        <Captions size={14} /> {t("toolbar.openSrt")}
-      </button>
-      <ExportMenu />
+        <button
+          role="tab"
+          aria-selected={store.workspaceTab === "audio"}
+          className={
+            store.workspaceTab === "audio" ? "folder-tab current" : "folder-tab"
+          }
+          onClick={() => store.setWorkspaceTab("audio")}
+        >
+          <Scissors size={14} /> {t("workspace.audio")}
+        </button>
+        <button
+          role="tab"
+          aria-selected={store.workspaceTab === "video"}
+          className={
+            store.workspaceTab === "video" ? "folder-tab current" : "folder-tab"
+          }
+          onClick={() => store.setWorkspaceTab("video")}
+        >
+          <Film size={14} /> {t("workspace.video")}
+        </button>
+      </nav>
       <span className="spacer" />
       <button
         className={store.settings.showWaveform ? "icon-only active-toggle" : "icon-only"}

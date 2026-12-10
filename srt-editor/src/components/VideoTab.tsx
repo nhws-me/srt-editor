@@ -4,7 +4,6 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  Captions,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -394,6 +393,44 @@ export function VideoTab() {
 
   const effectiveAudio = audioPath || mediaPath || "";
   const hasSubtitles = Boolean(srtPath) || blocks.length > 0;
+  const hasPhotos = isBatchMode
+    ? Boolean(batchPhotoSingle) || batchPhotoPool.length > 0
+    : effectivePhotos.length > 0;
+  const missingItems: string[] = [];
+  if (!isBatchMode) {
+    if (!effectiveAudio) missingItems.push("ยังไม่ได้เลือกไฟล์เสียง");
+    if (!hasSubtitles) missingItems.push("ยังไม่ได้เลือกไฟล์ .srt");
+  }
+  if (!hasPhotos) missingItems.push("ยังไม่ได้เลือกรูปภาพ");
+  if (!use16x9 && !use1x1 && !use9x16) missingItems.push("ยังไม่ได้เลือกขนาดวิดีโอ");
+  if (!outDir.trim()) missingItems.push("ยังไม่ได้เลือกโฟลเดอร์เซฟไฟล์");
+
+  const pickAudioAndSrt = async () => {
+    const picked = await openDialog({
+      multiple: true,
+      filters: [
+        {
+          name: "เสียง / ซับ (.srt)",
+          extensions: [...AUDIO_EXT, ...VIDEO_EXT, "srt"],
+        },
+      ],
+    });
+    if (!picked) return;
+    const list = Array.isArray(picked) ? picked : [picked];
+    for (const p of list) {
+      const ext = extensionOf(p);
+      if (ext === "srt") {
+        setVideoField({ videoSrtPath: p });
+      } else if (AUDIO_EXT.includes(ext) || VIDEO_EXT.includes(ext)) {
+        const stem = fileStem(p);
+        setVideoField({
+          videoAudioPath: p,
+          videoTitle: stem,
+          videoOutName: stem,
+        });
+      }
+    }
+  };
 
   // Auto-populate Episode Title and Output Name from the active audio filename.
   useEffect(() => {
@@ -452,31 +489,6 @@ export function VideoTab() {
       dispose?.();
     };
   }, [setVideoField]);
-
-  const pickAudio = async () => {
-    const picked = await openDialog({
-      multiple: false,
-      filters: [
-        { name: "Audio / Video", extensions: [...AUDIO_EXT, ...VIDEO_EXT] },
-      ],
-    });
-    if (typeof picked === "string") {
-      const stem = fileStem(picked);
-      setVideoField({
-        videoAudioPath: picked,
-        videoTitle: stem,
-        videoOutName: stem,
-      });
-    }
-  };
-
-  const pickSrt = async () => {
-    const picked = await openDialog({
-      multiple: false,
-      filters: [{ name: "Subtitles", extensions: ["srt"] }],
-    });
-    if (typeof picked === "string") setVideoField({ videoSrtPath: picked });
-  };
 
   const pickPhoto = async () => {
     const picked = await openDialog({
@@ -720,19 +732,22 @@ export function VideoTab() {
     <div className="video-tab">
       <div className="video-topbar">
         <div className="video-topbar-files">
-          <button type="button" onClick={pickAudio} disabled={running}>
-            <FileAudio size={14} /> {t("ambient.pickAudio")}
+          <button
+            type="button"
+            className={!isBatchMode && (!effectiveAudio || !hasSubtitles) ? "needs-input" : ""}
+            onClick={pickAudioAndSrt}
+            disabled={running}
+            title="เลือกไฟล์เสียงและไฟล์ .srt พร้อมกัน หรือเลือกทีละไฟล์ได้"
+          >
+            <FileAudio size={14} /> เลือกเสียง / .srt...
           </button>
-          <span className="muted step-file">
+          <span className={`muted step-file ${!isBatchMode && !effectiveAudio ? "missing-text" : ""}`}>
             {effectiveAudio
               ? effectiveAudio.split(/[\\/]/).pop()
               : t("ambient.noAudio")}
           </span>
-
-          <button type="button" onClick={pickSrt} disabled={running}>
-            <Captions size={14} /> {t("ambient.pickSrt")}
-          </button>
-          <span className="muted step-file">
+          <span className="muted">•</span>
+          <span className={`muted step-file ${!isBatchMode && !hasSubtitles ? "missing-text" : ""}`}>
             {srtPath
               ? srtPath.split(/[\\/]/).pop()
               : blocks.length > 0
@@ -740,13 +755,23 @@ export function VideoTab() {
                 : t("ambient.noSrt")}
           </span>
 
-          <button type="button" onClick={pickPhoto} disabled={running}>
+          <button
+            type="button"
+            className={!hasPhotos ? "needs-input" : ""}
+            onClick={pickPhoto}
+            disabled={running}
+          >
             <ImageIcon size={14} /> {t("ambient.pickPhoto")}
           </button>
-          <button type="button" onClick={pickPhotoFolder} disabled={running}>
+          <button
+            type="button"
+            className={!hasPhotos ? "needs-input" : ""}
+            onClick={pickPhotoFolder}
+            disabled={running}
+          >
             <FolderOpen size={14} /> ทั้งโฟลเดอร์รูป...
           </button>
-          <span className="muted step-file">
+          <span className={`muted step-file ${!hasPhotos ? "missing-text" : ""}`}>
             {effectivePhotos.length > 1
               ? `${effectivePhotos.length} รูป (รูปแรก: ${effectivePhotos[0].split(/[\\/]/).pop()})`
               : effectivePhotos.length === 1
@@ -769,6 +794,12 @@ export function VideoTab() {
           </span>
         </div>
       </div>
+
+      {missingItems.length > 0 && (
+        <div className="video-missing-banner" role="status">
+          <span>⚠️ ยังขาดข้อมูล: {missingItems.join(" • ")}</span>
+        </div>
+      )}
 
       {!isBatchMode && effectivePhotos.length > 1 && (
         <div className="video-photo-chips">
@@ -1068,10 +1099,15 @@ export function VideoTab() {
           <div className="ambient-step">
             <label className="step-title">{t("ambient.saveStep")}</label>
             <div className="step-row">
-              <button type="button" onClick={pickOutDir} disabled={running}>
+              <button
+                type="button"
+                className={!outDir.trim() ? "needs-input" : ""}
+                onClick={pickOutDir}
+                disabled={running}
+              >
                 <FolderOpen size={14} /> {t("ambient.pickOutDir")}
               </button>
-              <span className="muted step-file">
+              <span className={`muted step-file ${!outDir.trim() ? "missing-text" : ""}`}>
                 {outDir || t("ambient.noOutDir")}
               </span>
             </div>

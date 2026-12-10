@@ -53,13 +53,23 @@ export function ExportMenu() {
     };
   }, [openMenu]);
 
-  const fileName = (lang?: string) =>
-    buildExportName(settings.exportPrefix, settings.exportPattern, {
+  const fileName = (lang?: string) => {
+    if (mediaPath && !settings.exportPrefix.trim()) {
+      const sepIdx = Math.max(mediaPath.lastIndexOf("/"), mediaPath.lastIndexOf("\\"));
+      const dir = sepIdx >= 0 ? mediaPath.slice(0, sepIdx + 1) : "";
+      const file = sepIdx >= 0 ? mediaPath.slice(sepIdx + 1) : mediaPath;
+      const dot = file.lastIndexOf(".");
+      const stem = dot > 0 ? file.slice(0, dot) : file;
+      const suffix = lang?.trim() ? `-${lang.trim()}` : "";
+      return `${dir}${stem}${suffix}.${format}`;
+    }
+    return buildExportName(settings.exportPrefix, settings.exportPattern, {
       mediaPath,
       projectName,
       lang,
       ext: format,
     });
+  };
 
   const exportOne = async (options: SrtOptions, lang?: string) => {
     setOpenMenu(false);

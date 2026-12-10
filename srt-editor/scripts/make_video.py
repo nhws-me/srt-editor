@@ -829,13 +829,13 @@ class AnimatedBackdrop:
                 card_size = 152 if mode == "long" else 132
                 card_img = make_rounded_card(photo_path, card_size, radius=18 if mode == "long" else 16)
                 pad = 24
-                cx = int(width * 0.18) if mode == "long" else 54
-                cy = 56 if mode == "long" else 48
+                cx = int(width * 0.06) if mode == "long" else 54
+                cy = 52 if mode == "long" else 48
                 overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
                 tx = cx + card_size + (32 if mode == "long" else 28)
                 ty = cy + (26 if mode == "long" else 16)
                 self.text_anchor = (tx, ty)
-                max_w = max(200, (int(width * 0.82) if mode == "long" else width - 48) - tx)
+                max_w = max(200, (int(width * 0.94) if mode == "long" else width - 48) - tx)
                 _render_meta_text(tx, ty, max_w)
             elif layout == "card-top":
                 if mode == "vertical":
@@ -851,14 +851,14 @@ class AnimatedBackdrop:
                     max_w = int(width * 0.88)
                     _render_meta_text(center_x - max_w // 2, ty, max_w, center=center_x)
                 else:
-                    card_size = 420
+                    card_size = 380 if mode == "long" else 420
                     card_img = make_rounded_card(photo_path, card_size, radius=22)
                     pad = 24
-                    cx = int(width * 0.18) if mode == "long" else 54
-                    cy = 52 if mode == "long" else 48
+                    cx = int(width * 0.06) if mode == "long" else 54
+                    cy = 44 if mode == "long" else 48
                     overlay.alpha_composite(card_img, dest=(cx - pad, cy - pad))
                     tx = cx + card_size + (40 if mode == "long" else 36)
-                    max_w = max(200, (int(width * 0.82) if mode == "long" else width - 48) - tx)
+                    max_w = max(200, (int(width * 0.94) if mode == "long" else width - 48) - tx)
                     t_lines = wrap_text(title, t_font, max_w, qfont=t_qfont) if title else []
                     s_lines = wrap_text(speaker, s_font, max_w, qfont=s_qfont) if speaker else []
                     total_h = len(t_lines) * t_step + (10 + len(s_lines) * s_step if s_lines else 0)
@@ -1299,6 +1299,11 @@ def composite_lyrics_gpu(
     dev = bg_t.device
     active_idx, focus_idx, scroll_y, sweep_pct = compute_timeline_state(t, layouts)
     target_screen_y = pane_h * focus_y_offset
+    if layouts and 0 <= focus_idx < len(layouts):
+        f_h = layouts[focus_idx].active_rgb_t.shape[0]
+        min_center_y = min(pane_h * 0.5, f_h / 2.0 + 4.0)
+        if target_screen_y < min_center_y:
+            target_screen_y = min_center_y
 
     for i, lay in enumerate(layouts):
         if i == active_idx:
@@ -1390,6 +1395,11 @@ def composite_lyrics_arr(
 ) -> np.ndarray:
     active_idx, focus_idx, scroll_y, sweep_pct = compute_timeline_state(t, layouts)
     target_screen_y = pane_h * focus_y_offset
+    if layouts and 0 <= focus_idx < len(layouts):
+        f_h = layouts[focus_idx].active_rgb.shape[0]
+        min_center_y = min(pane_h * 0.5, f_h / 2.0 + 4.0)
+        if target_screen_y < min_center_y:
+            target_screen_y = min_center_y
 
     for i, lay in enumerate(layouts):
         if i == active_idx:
@@ -1515,13 +1525,13 @@ def layout_geometry(mode: str, eff_layout: str) -> Tuple[int, int, int, int, int
             pane_w, pane_h = int(width * 0.52), int(height * 0.90)
             focus_y = 0.42
         elif eff_layout == "mini-top":
-            pane_x, pane_y = int(width * 0.18), int(height * 0.22)
-            pane_w, pane_h = int(width * 0.64), int(height * 0.74)
-            focus_y = 0.20
-        elif eff_layout == "card-top":
-            pane_x, pane_y = int(width * 0.18), int(height * 0.48)
-            pane_w, pane_h = int(width * 0.64), int(height * 0.48)
+            pane_x, pane_y = int(width * 0.06), int(height * 0.21)
+            pane_w, pane_h = int(width * 0.88), int(height * 0.75)
             focus_y = 0.22
+        elif eff_layout == "card-top":
+            pane_x, pane_y = int(width * 0.06), int(height * 0.42)
+            pane_w, pane_h = int(width * 0.88), int(height * 0.54)
+            focus_y = 0.30
         else:  # blend
             pane_x, pane_y = int(width * 0.45), int(height * 0.05)
             pane_w, pane_h = int(width * 0.52), int(height * 0.90)
@@ -1758,17 +1768,21 @@ def generate_video(
         print(f"[{mode}] Intro card enabled (cue #{cue_idx + 1}): 0.00s -> {intro_end:.2f}s (morph starts at {intro_trans_start:.2f}s)")
 
     print(f"[{mode}] Pre-rendering {len(cues)} subtitle sprites...")
-    layouts = build_cue_layouts(
-        cues,
-        font_path,
-        f_size,
-        base_pane_w,
-        line_spacing,
-        cue_gap,
-        active_rgb=parse_hex_rgb(active_color, (255, 255, 255)),
-        active_opacity=max(0.1, min(1.0, active_opacity)),
-        inactive_rgb=parse_hex_rgb(inactive_color, (96, 94, 96)),
-    )
+    distinct_widths = sorted({s[4] for s in slots})
+    layouts_by_w: Dict[int, List[RenderedCueLayout]] = {}
+    for pw in distinct_widths:
+        layouts_by_w[pw] = build_cue_layouts(
+            cues,
+            font_path,
+            f_size,
+            pw,
+            line_spacing,
+            cue_gap,
+            active_rgb=parse_hex_rgb(active_color, (255, 255, 255)),
+            active_opacity=max(0.1, min(1.0, active_opacity)),
+            inactive_rgb=parse_hex_rgb(inactive_color, (96, 94, 96)),
+        )
+    layouts = layouts_by_w[distinct_widths[0]]
 
     use_nvenc = encoder == "nvenc" or (encoder == "auto" and has_nvenc())
     use_gpu_render = (
@@ -1822,7 +1836,7 @@ def generate_video(
                     # Fade subtitles in during the intro->content morph
                     sub_arr = composite_lyrics_arr(
                         morphed_bg.copy(),
-                        layouts, t, px_t, py_t, pw_t, ph_t, fy_t,
+                        layouts_by_w[pw_t], t, px_t, py_t, pw_t, ph_t, fy_t,
                         inactive_base_alpha=inactive_opacity,
                     )
                     blended = morphed_bg.astype(np.float32) * (1.0 - alpha) + sub_arr.astype(np.float32) * alpha
@@ -1843,24 +1857,26 @@ def generate_video(
                     cur_pw = int(round(pw_a + (pw_b - pw_a) * alpha))
                     cur_ph = int(round(ph_a + (ph_b - ph_a) * alpha))
                     cur_fy = fy_a + (fy_b - fy_a) * alpha
+                    cur_layouts = layouts_by_w[pw_a if alpha < 0.5 else pw_b]
                     frame_arr = composite_lyrics_arr(
                         morphed_bg,
-                        layouts, t, cur_px, cur_py, cur_pw, cur_ph, cur_fy,
+                        cur_layouts, t, cur_px, cur_py, cur_pw, cur_ph, cur_fy,
                         inactive_base_alpha=inactive_opacity,
                     )
                     frame_bytes = frame_arr.tobytes()
                 else:
+                    slot_layouts = layouts_by_w[pw_a]
                     if use_gpu_render:
                         frame_t = composite_lyrics_gpu(
                             bd_a.render_bg_gpu(t, cycle_secs),
-                            layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
+                            slot_layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
                             inactive_base_alpha=inactive_opacity,
                         )
                         frame_bytes = frame_t.byte().cpu().numpy().tobytes()
                     else:
                         frame_arr = composite_lyrics_arr(
                             bd_a.render_bg_arr(t, cycle_secs),
-                            layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
+                            slot_layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
                             inactive_base_alpha=inactive_opacity,
                         )
                         frame_bytes = frame_arr.tobytes()
