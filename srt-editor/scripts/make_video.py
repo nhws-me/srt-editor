@@ -376,8 +376,14 @@ def _merge_thai_tokens(tokens: List[str]) -> List[str]:
             or ("\u0e31" <= first <= "\u0e3a")
             or ("\u0e47" <= first <= "\u0e4e")
         )
-        if is_attach and merged and not merged[-1].isspace():
-            merged[-1] += tok
+        if is_attach and merged:
+            if not merged[-1].isspace():
+                merged[-1] += tok
+            elif first in ("ๆ", "ฯ") and len(merged) >= 2 and not merged[-2].isspace():
+                sp = merged.pop()
+                merged[-1] += sp + tok
+            else:
+                merged.append(tok)
         else:
             merged.append(tok)
     return merged
@@ -1076,6 +1082,7 @@ class RenderedCueLayout:
     sprite_gpu: Optional[dict] = None
     active_rgb_t: object = None
     active_alpha_t: object = None
+    line_bands: Optional[List[Tuple[int, int, int, int, float, float]]] = None
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -1132,6 +1139,8 @@ def build_cue_layouts(
     font = ImageFont.truetype(font_path, font_size)
     qfont = make_qt_font(font_path, font_size)
     active_px = int(round(font_size * 1.045))
+    active_font = ImageFont.truetype(font_path, active_px)
+    active_qfont = make_qt_font(font_path, active_px)
     layouts: List[RenderedCueLayout] = []
     cur_y = 0.0
 
@@ -1141,7 +1150,7 @@ def build_cue_layouts(
     batch_tokenize_thai([p for c in cues for p in c.text.split("\n") if p])
 
     for cue in cues:
-        wrapped = wrap_text(cue.text, font, pane_width - pad * 2, qfont=qfont)
+        wrapped = wrap_text(cue.text, active_font, max(120, pane_width - pad * 2 - 28), qfont=active_qfont)
         line_h = int(font_size * 1.32)
         block_h = len(wrapped) * line_h + max(0, len(wrapped) - 1) * line_spacing
         sprite_h = block_h + pad * 2
@@ -1254,6 +1263,27 @@ def build_cue_layouts(
             act_alp = (act_arr[..., 3:4] / 255.0).copy()
 
         y_center = cur_y + block_h / 2.0
+        spr_total_h = a_block_h + pad * 2
+        a_step = a_line_h + line_spacing
+        line_weights = [max(1, len(ln.strip())) for ln in wrapped]
+        total_w = float(sum(line_weights)) or 1.0
+        line_bands: List[Tuple[int, int, int, int, float, float]] = []
+        acc_w = 0.0
+        for li, lw_val in enumerate(line_weights):
+            ry0 = 0 if li == 0 else max(0, pad + li * a_step - line_spacing // 2)
+            ry1 = spr_total_h if li == len(wrapped) - 1 else min(spr_total_h, pad + (li + 1) * a_step - line_spacing // 2)
+            if act_rgb_t is not None:
+                band_cols = torch.where(act_alp_t[ry0:ry1, :, 0].max(dim=0).values > (10.0 / 255.0))[0]
+                bx0 = int(band_cols[0].item()) if band_cols.numel() > 0 else x_min
+                bx1 = int(band_cols[-1].item()) if band_cols.numel() > 0 else x_max
+            else:
+                band_cols = np.where(act_alp[ry0:ry1, :, 0].max(axis=0) > (10.0 / 255.0))[0]
+                bx0 = int(band_cols[0]) if len(band_cols) > 0 else x_min
+                bx1 = int(band_cols[-1]) if len(band_cols) > 0 else x_max
+            ws = acc_w / total_w
+            acc_w += lw_val
+            we = acc_w / total_w
+            line_bands.append((ry0, ry1, bx0, bx1, ws, we))
 
         layouts.append(
             RenderedCueLayout(
@@ -1271,6 +1301,7 @@ def build_cue_layouts(
                 sprite_gpu=sprite_gpu,
                 active_rgb_t=act_rgb_t,
                 active_alpha_t=act_alp_t,
+                line_bands=line_bands,
             )
         )
         cur_y += block_h + cue_gap
@@ -1402,34 +1433,48 @@ def composite_lyrics_gpu(
 
             rgb = lay.active_rgb_t
             alp = lay.active_alpha_t
+            bands = lay.line_bands or [(0, spr_h, lay.active_x_min, lay.active_x_max, 0.0, 1.0)]
             if lay.active_x_max > lay.active_x_min:
-                span = max(1, lay.active_x_max - lay.active_x_min)
+                rgb = rgb.clone()
+                alp = alp.clone()
                 xs = torch.arange(rgb.shape[1], device=dev, dtype=torch.float32)
-                pos = (xs - lay.active_x_min) / span
-                s0 = sweep_pct
-                s1 = sweep_pct + 0.08
-                mul = torch.where(
-                    pos <= s0,
-                    1.0,
-                    torch.where(pos >= s1, 0.42, 1.0 - 0.58 * (pos - s0) / 0.08),
-                )
-                taper = 1.0 if sweep_pct <= 0.78 else max(0.0, (1.0 - sweep_pct) / 0.22)
-                taper = taper * taper * (3.0 - 2.0 * taper)
-                wave_env = torch.exp(-((pos - sweep_pct) / 0.085) ** 2) * taper
-                mul = mul * (1.0 + 0.28 * wave_env)
-                alp = (alp * mul.view(1, -1, 1)).clamp(0.0, 1.0)
-                shifts = torch.round(wave_env * 5.0).to(torch.int32)
-                max_s = int(shifts.max().item())
-                if max_s > 0:
-                    rgb = rgb.clone()
-                    for s_val in range(1, max_s + 1):
-                        cols = torch.where(shifts == s_val)[0]
-                        if cols.numel() == 0:
-                            continue
-                        rgb[: spr_h - s_val, cols, :] = rgb[s_val:spr_h, cols, :]
-                        rgb[spr_h - s_val :, cols, :] = 0.0
-                        alp[: spr_h - s_val, cols, :] = alp[s_val:spr_h, cols, :]
-                        alp[spr_h - s_val :, cols, :] = 0.0
+                for ry0, ry1, bx0, bx1, ws, we in bands:
+                    if bx1 <= bx0 or ry1 <= ry0:
+                        continue
+                    lsweep = max(0.0, min(1.0, (sweep_pct - ws) / max(1e-4, we - ws)))
+                    if lsweep <= 0.0:
+                        alp[ry0:ry1, :, :] *= 0.42
+                        continue
+                    span = max(1, bx1 - bx0)
+                    pos = (xs - bx0) / span
+                    s0 = lsweep
+                    s1 = lsweep + 0.12
+                    mul = torch.where(
+                        pos <= s0,
+                        1.0,
+                        torch.where(pos >= s1, 0.42, 1.0 - 0.58 * (pos - s0) / 0.12),
+                    )
+                    if lsweep >= 1.0:
+                        alp[ry0:ry1, :, :] = (alp[ry0:ry1, :, :] * mul.view(1, -1, 1)).clamp(0.0, 1.0)
+                        continue
+                    taper = 1.0 if lsweep <= 0.78 else max(0.0, (1.0 - lsweep) / 0.22)
+                    taper = taper * taper * (3.0 - 2.0 * taper)
+                    wave_env = torch.exp(-((pos - lsweep) / 0.11) ** 2) * taper
+                    mul = mul * (1.0 + 0.24 * wave_env)
+                    alp[ry0:ry1, :, :] = (alp[ry0:ry1, :, :] * mul.view(1, -1, 1)).clamp(0.0, 1.0)
+                    shift_f = wave_env * 4.5
+                    if float(shift_f.max().item()) > 0.05:
+                        band_h = ry1 - ry0
+                        s_lo = torch.floor(shift_f).to(torch.long)
+                        frac = (shift_f - s_lo.float()).view(1, -1, 1)
+                        ys = torch.arange(band_h, device=dev, dtype=torch.long).view(-1, 1)
+                        y_lo = (ys + s_lo.view(1, -1)).clamp(0, band_h - 1)
+                        y_hi = (y_lo + 1).clamp(0, band_h - 1)
+                        col_idx = torch.arange(rgb.shape[1], device=dev, dtype=torch.long).view(1, -1)
+                        r_band = rgb[ry0:ry1]
+                        a_band = alp[ry0:ry1]
+                        rgb[ry0:ry1] = r_band[y_lo, col_idx] * (1.0 - frac) + r_band[y_hi, col_idx] * frac
+                        alp[ry0:ry1] = a_band[y_lo, col_idx] * (1.0 - frac) + a_band[y_hi, col_idx] * frac
             eff_alpha = 1.0
         else:
             dist = abs(i - focus_idx)
@@ -1498,33 +1543,48 @@ def composite_lyrics_arr(
 
             rgb = lay.active_rgb
             alp = lay.active_alpha
+            bands = lay.line_bands or [(0, spr_h, lay.active_x_min, lay.active_x_max, 0.0, 1.0)]
             if lay.active_x_max > lay.active_x_min:
-                span = max(1, lay.active_x_max - lay.active_x_min)
+                rgb = rgb.copy()
+                alp = alp.copy()
                 xs = np.arange(lay.active_rgb.shape[1], dtype=np.float32)
-                pos = (xs - lay.active_x_min) / span
-                s0 = sweep_pct
-                s1 = sweep_pct + 0.08
-                mul = np.where(
-                    pos <= s0,
-                    1.0,
-                    np.where(pos >= s1, 0.42, 1.0 - 0.58 * (pos - s0) / 0.08),
-                )
-                taper = 1.0 if sweep_pct <= 0.78 else max(0.0, (1.0 - sweep_pct) / 0.22)
-                taper = taper * taper * (3.0 - 2.0 * taper)
-                wave_env = np.exp(-((pos - sweep_pct) / 0.085) ** 2) * taper
-                mul = mul * (1.0 + 0.28 * wave_env)
-                alp = np.clip(alp * mul[None, :, None], 0.0, 1.0)
-                shifts = np.round(wave_env * 5.0).astype(np.int32)
-                if shifts.max() > 0:
-                    rgb = rgb.copy()
-                    for s_val in np.unique(shifts):
-                        if s_val <= 0:
-                            continue
-                        cols = np.where(shifts == s_val)[0]
-                        rgb[: spr_h - s_val, cols, :] = rgb[s_val:spr_h, cols, :]
-                        rgb[spr_h - s_val :, cols, :] = 0.0
-                        alp[: spr_h - s_val, cols, :] = alp[s_val:spr_h, cols, :]
-                        alp[spr_h - s_val :, cols, :] = 0.0
+                for ry0, ry1, bx0, bx1, ws, we in bands:
+                    if bx1 <= bx0 or ry1 <= ry0:
+                        continue
+                    lsweep = max(0.0, min(1.0, (sweep_pct - ws) / max(1e-4, we - ws)))
+                    if lsweep <= 0.0:
+                        alp[ry0:ry1, :, :] *= 0.42
+                        continue
+                    span = max(1, bx1 - bx0)
+                    pos = (xs - bx0) / span
+                    s0 = lsweep
+                    s1 = lsweep + 0.12
+                    mul = np.where(
+                        pos <= s0,
+                        1.0,
+                        np.where(pos >= s1, 0.42, 1.0 - 0.58 * (pos - s0) / 0.12),
+                    )
+                    if lsweep >= 1.0:
+                        alp[ry0:ry1, :, :] = np.clip(alp[ry0:ry1, :, :] * mul[None, :, None], 0.0, 1.0)
+                        continue
+                    taper = 1.0 if lsweep <= 0.78 else max(0.0, (1.0 - lsweep) / 0.22)
+                    taper = taper * taper * (3.0 - 2.0 * taper)
+                    wave_env = np.exp(-((pos - lsweep) / 0.11) ** 2) * taper
+                    mul = mul * (1.0 + 0.24 * wave_env)
+                    alp[ry0:ry1, :, :] = np.clip(alp[ry0:ry1, :, :] * mul[None, :, None], 0.0, 1.0)
+                    shift_f = wave_env * 4.5
+                    if float(shift_f.max()) > 0.05:
+                        band_h = ry1 - ry0
+                        s_lo = np.floor(shift_f).astype(np.int32)
+                        frac = (shift_f - s_lo)[None, :, None]
+                        ys = np.arange(band_h, dtype=np.int32)[:, None]
+                        y_lo = np.clip(ys + s_lo[None, :], 0, band_h - 1)
+                        y_hi = np.clip(y_lo + 1, 0, band_h - 1)
+                        col_idx = np.arange(rgb.shape[1], dtype=np.int32)[None, :]
+                        r_band = rgb[ry0:ry1]
+                        a_band = alp[ry0:ry1]
+                        rgb[ry0:ry1] = r_band[y_lo, col_idx] * (1.0 - frac) + r_band[y_hi, col_idx] * frac
+                        alp[ry0:ry1] = a_band[y_lo, col_idx] * (1.0 - frac) + a_band[y_hi, col_idx] * frac
             eff_alpha = 1.0
         else:
             dist = abs(i - focus_idx)
