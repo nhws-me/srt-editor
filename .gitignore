@@ -44,3 +44,8 @@ Thumbs.db
 !.vscode/extensions.json
 *.swp
 *.sw?
+
+# --- Python cache ---
+__pycache__/
+*.pyc
+*.pyo
