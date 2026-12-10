@@ -24,6 +24,8 @@ export interface AlignmentSettings {
   glossary: string;
   /** Play notification sound when alignment finishes. */
   notifySound: boolean;
+  /** Extend each cue's end time to 0.1s before the next cue's start (true) or cut at last spoken word (false). */
+  extendToNext?: boolean;
 }
 
 export interface GpuProfilePreset {
@@ -55,6 +57,7 @@ export const THAI_DHAMMA_PRESET: Partial<AlignmentSettings> = {
   maxCharsPerCue: 70,
   glossary: "",
   notifySound: true,
+  extendToNext: true,
 };
 
 export const DEFAULT_ALIGNMENT: AlignmentSettings = {
@@ -69,6 +72,7 @@ export const DEFAULT_ALIGNMENT: AlignmentSettings = {
   maxCharsPerCue: 70,
   glossary: "",
   notifySound: true,
+  extendToNext: true,
 };
 
 export interface TimedWord {

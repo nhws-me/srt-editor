@@ -88,7 +88,10 @@ export async function runForcedAlignment(
       out.words.length > 0
         ? alignTranscriptToWords(lines, out.words, out.durationSec)
         : alignTranscriptToSegments(lines, out.segments, out.durationSec);
-    const blocks = extendBlocksToNextStart(rawBlocks, 0.1);
+    const blocks =
+      (settings.extendToNext ?? true)
+        ? extendBlocksToNextStart(rawBlocks, 0.1)
+        : rawBlocks;
 
     cb.onProgress?.({ pct: 100, label: "เสร็จเรียบร้อย" });
     cb.log(`Done: ${blocks.length} aligned subtitle block(s)`, "ok");

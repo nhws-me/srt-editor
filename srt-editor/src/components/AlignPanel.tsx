@@ -290,6 +290,24 @@ export function AlignPanel() {
               />
               {t("align.notifySound")}
             </label>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+              <span>จบประโยค:</span>
+              <select
+                value={(alignSettings.extendToNext ?? true) ? "extend" : "speech"}
+                onChange={(e) => {
+                  const next = {
+                    ...alignSettings,
+                    extendToNext: e.target.value === "extend",
+                  };
+                  setAlignSettings(next);
+                  void saveSettings({ ...settings, alignment: next });
+                }}
+                disabled={running}
+              >
+                <option value="extend">ปรับให้ชนท่อนถัดไป (-0.1 วิ)</option>
+                <option value="speech">ตัดที่เสียงสุดท้าย (ไม่ยืดชน)</option>
+              </select>
+            </label>
             <button
               type="button"
               onClick={() => setShowGlossary((v) => !v)}
