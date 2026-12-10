@@ -4,17 +4,22 @@ import {
   Columns2,
   Film,
   Info,
-  Moon,
+  Palette,
   PanelRight,
   PanelTop,
   Scissors,
   Settings as SettingsIcon,
   Subtitles,
-  Sun,
+  Type,
 } from "lucide-react";
 import { useAppStore } from "../state/store";
 import { useT } from "../state/useT";
-import { resolveTheme } from "../lib/theme";
+import {
+  THEME_PRESETS,
+  UI_FONT_PRESETS,
+  type ThemeMode,
+  type UiFontId,
+} from "../lib/theme";
 import { APP_VERSION } from "../lib/version";
 import { AboutDialog } from "./AboutDialog";
 import { OpProgress } from "./OpProgress";
@@ -102,30 +107,38 @@ export function Toolbar() {
           <Columns2 size={14} />
         )}
       </button>
-      <button
-        className="icon-only"
-        title={
-          resolveTheme(store.settings.theme) === "dark"
-            ? t("toolbar.themeToLight")
-            : t("toolbar.themeToDark")
-        }
-        aria-label={
-          resolveTheme(store.settings.theme) === "dark"
-            ? t("toolbar.themeToLight")
-            : t("toolbar.themeToDark")
-        }
-        onClick={() =>
-          store.setTheme(
-            resolveTheme(store.settings.theme) === "dark" ? "light" : "dark",
-          )
-        }
-      >
-        {resolveTheme(store.settings.theme) === "dark" ? (
-          <Sun size={14} />
-        ) : (
-          <Moon size={14} />
-        )}
-      </button>
+      <label className="toolbar-select" title="เปลี่ยนธีมสี">
+        <Palette size={13} />
+        <select
+          aria-label="ธีมสี"
+          value={
+            THEME_PRESETS.some((p) => p.id === store.settings.theme)
+              ? store.settings.theme
+              : "dhamma"
+          }
+          onChange={(e) => store.setTheme(e.target.value as ThemeMode)}
+        >
+          {THEME_PRESETS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="toolbar-select" title="เปลี่ยนฟอนต์โปรแกรม">
+        <Type size={13} />
+        <select
+          aria-label="ฟอนต์"
+          value={store.settings.uiFont}
+          onChange={(e) => store.setUiFont(e.target.value as UiFontId)}
+        >
+          {UI_FONT_PRESETS.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+      </label>
       <button
         className="icon-only"
         onClick={() => setShowSettings(true)}

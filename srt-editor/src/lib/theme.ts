@@ -1,18 +1,72 @@
-/** Theme plumbing: tokens live in App.css, this file only flips the attribute. */
+/** Theme & UI font plumbing: tokens live in App.css, this file flips attributes. */
 
-export type ThemeMode = "light" | "dark" | "system";
+export type ThemeMode =
+  | "dhamma"
+  | "indigo"
+  | "studio-dark"
+  | "calm"
+  | "light"
+  | "dark"
+  | "system";
+
+export type UiFontId = "tahoma" | "ibm-plex" | "noto-sans" | "serif-sarabun";
+
+export const THEME_PRESETS: Array<{ id: ThemeMode; label: string }> = [
+  { id: "dhamma", label: "Dhamma (น้ำตาลทอง)" },
+  { id: "indigo", label: "Indigo (ขาวม่วง)" },
+  { id: "studio-dark", label: "Studio Dark (มืดเขียวมิ้นต์)" },
+  { id: "calm", label: "Calm (เขียวสบายตา)" },
+];
+
+export const UI_FONT_PRESETS: Array<{ id: UiFontId; label: string; css: string }> = [
+  { id: "tahoma", label: "Tahoma (เดิม)", css: '"Tahoma", sans-serif' },
+  {
+    id: "ibm-plex",
+    label: "IBM Plex Sans Thai",
+    css: '"IBM Plex Sans Thai", "IBM Plex Sans Thai Looped", "Tahoma", sans-serif',
+  },
+  {
+    id: "noto-sans",
+    label: "Noto Sans Thai",
+    css: '"Noto Sans Thai", "Noto Sans Thai Looped", "Tahoma", sans-serif',
+  },
+  {
+    id: "serif-sarabun",
+    label: "Noto Serif + Sarabun",
+    css: '"Sarabun", "TH Sarabun New", "Noto Serif Thai", "Tahoma", sans-serif',
+  },
+];
 
 export const THEME_EVENT = "srt-theme-changed";
 
 export function isThemeMode(v: unknown): v is ThemeMode {
-  return v === "light" || v === "dark" || v === "system";
+  return (
+    v === "dhamma" ||
+    v === "indigo" ||
+    v === "studio-dark" ||
+    v === "calm" ||
+    v === "light" ||
+    v === "dark" ||
+    v === "system"
+  );
+}
+
+export function isUiFontId(v: unknown): v is UiFontId {
+  return (
+    v === "tahoma" ||
+    v === "ibm-plex" ||
+    v === "noto-sans" ||
+    v === "serif-sarabun"
+  );
 }
 
 function systemPrefersLight(): boolean {
   return globalThis.matchMedia?.("(prefers-color-scheme: light)").matches ?? false;
 }
 
-export function resolveTheme(mode: ThemeMode): "light" | "dark" {
+export function resolveTheme(
+  mode: ThemeMode,
+): "dhamma" | "indigo" | "studio-dark" | "calm" | "light" | "dark" {
   return mode === "system" ? (systemPrefersLight() ? "light" : "dark") : mode;
 }
 
@@ -23,6 +77,11 @@ export function resolveTheme(mode: ThemeMode): "light" | "dark" {
 export function applyTheme(mode: ThemeMode): void {
   document.documentElement.dataset.theme = resolveTheme(mode);
   window.dispatchEvent(new Event(THEME_EVENT));
+}
+
+export function applyUiFont(fontId: UiFontId): void {
+  const preset = UI_FONT_PRESETS.find((f) => f.id === fontId) ?? UI_FONT_PRESETS[0];
+  document.documentElement.style.fontFamily = preset.css;
 }
 
 /**

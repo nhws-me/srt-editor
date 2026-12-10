@@ -10,7 +10,7 @@ import { checkFfmpeg } from "./lib/audio/tauri";
 import { dbVersion } from "./lib/db/projects";
 import { AUDIO_EXT, VIDEO_EXT, firstOpenable } from "./lib/media/kind";
 import { APP_VERSION } from "./lib/version";
-import { applyTheme } from "./lib/theme";
+import { applyTheme, applyUiFont } from "./lib/theme";
 import { toast } from "./state/toasts";
 import { Toolbar } from "./components/Toolbar";
 import { ExportMenu } from "./components/ExportMenu";
@@ -35,6 +35,7 @@ function App() {
   const setPaneWidth = useAppStore((s) => s.setPaneWidth);
   const layout = useAppStore((s) => s.settings.layout);
   const theme = useAppStore((s) => s.settings.theme);
+  const uiFont = useAppStore((s) => s.settings.uiFont);
   const sidebarWidth = useAppStore((s) => s.settings.sidebarWidth);
   const processWidth = useAppStore((s) => s.settings.processWidth);
   const showProcessPanel = useAppStore((s) => s.settings.showProcessPanel);
@@ -124,6 +125,10 @@ function App() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, [theme]);
+
+  useEffect(() => {
+    applyUiFont(uiFont);
+  }, [uiFont]);
 
   // Drop a video, an audio file or an SRT anywhere on the window to open it.
   useEffect(() => {

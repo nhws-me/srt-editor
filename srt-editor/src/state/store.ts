@@ -60,7 +60,12 @@ import {
   DEFAULT_EXPORT_PREFIX,
 } from "../lib/srt/naming";
 import { isUiLanguage, type TKey, type UiLanguage } from "../lib/i18n";
-import { isThemeMode, type ThemeMode } from "../lib/theme";
+import {
+  isThemeMode,
+  isUiFontId,
+  type ThemeMode,
+  type UiFontId,
+} from "../lib/theme";
 import { migrateLegacySettings } from "../lib/settings/legacy";
 import { getSetting, setSetting } from "../lib/db/projects";
 
@@ -81,6 +86,8 @@ export interface Settings {
   layout: Layout;
   /** Color theme; `system` follows the OS preference live. */
   theme: ThemeMode;
+  /** UI font preset across the entire app. */
+  uiFont: UiFontId;
   /** Width of the player column in the `side` layout, pixels. */
   sidebarWidth: number;
   /** Width of the process log column, pixels. */
@@ -119,7 +126,8 @@ const SETTINGS_KEY = "srt-editor.settings";
 export const DEFAULT_SETTINGS: Settings = {
   transcription: DEFAULT_TRANSCRIPTION,
   layout: "top",
-  theme: "dark",
+  theme: "dhamma",
+  uiFont: "tahoma",
   sidebarWidth: 360,
   processWidth: 320,
   mediaHeight: 260,
@@ -193,6 +201,7 @@ export function mergeSettings(
   };
   // A stored snapshot could carry anything; the attribute ends up on <html>.
   if (!isThemeMode(merged.theme)) merged.theme = base.theme;
+  if (!isUiFontId(merged.uiFont)) merged.uiFont = base.uiFont;
   return merged;
 }
 
@@ -364,6 +373,7 @@ interface AppState {
   toggleBlockSelected: (id: string) => void;
   selectAllBlocks: () => void;
   clearBlockSelection: () => void;
+  invertBlockSelection: () => void;
   editText: (id: string, text: string) => void;
   editTranslation: (id: string, lang: string, text: string) => void;
   applyTranslationBatch: (
@@ -385,6 +395,7 @@ interface AppState {
   saveSettings: (s: Settings) => void;
   setLayout: (layout: Layout) => void;
   setTheme: (theme: ThemeMode) => void;
+  setUiFont: (uiFont: UiFontId) => void;
   setShowWaveform: (v: boolean) => void;
   setShowProcessPanel: (v: boolean) => void;
   setPaneWidth: (
@@ -582,6 +593,13 @@ export const useAppStore = create<AppState>((set) => ({
   selectAllBlocks: () =>
     set((s) => ({ selectedBlockIds: s.blocks.map((b) => b.id) })),
   clearBlockSelection: () => set({ selectedBlockIds: [] }),
+  invertBlockSelection: () =>
+    set((s) => {
+      const sel = new Set(s.selectedBlockIds);
+      return {
+        selectedBlockIds: s.blocks.filter((b) => !sel.has(b.id)).map((b) => b.id),
+      };
+    }),
   applyBulkEdit: (blocks, label = "history.bulk") =>
     set((s) => edit(s, blocks, label)),
   undo: () =>
@@ -648,6 +666,12 @@ export const useAppStore = create<AppState>((set) => ({
   setTheme: (theme) =>
     set((s) => {
       const settings = { ...s.settings, theme };
+      persistSettings(settings);
+      return { settings };
+    }),
+  setUiFont: (uiFont) =>
+    set((s) => {
+      const settings = { ...s.settings, uiFont };
       persistSettings(settings);
       return { settings };
     }),
