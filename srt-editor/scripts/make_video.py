@@ -521,8 +521,50 @@ def extract_theme_from_photo(photo_path: Path) -> dict:
     }
 
 
+def generate_procedural_palette(step_idx: int, seed_h: float, rng: random.Random) -> dict:
+    """Generate an unlimited harmonious 6-orb palette, including soft warm-white / cream tones."""
+    def hsv255(hh: float, ss: float, vv: float) -> Tuple[int, int, int]:
+        r, g, b = colorsys.hsv_to_rgb(hh % 1.0, min(1.0, max(0.0, ss)), min(1.0, max(0.0, vv)))
+        return (int(r * 255), int(g * 255), int(b * 255))
+
+    # Every 4th palette introduces a soft warm-white / creamy pearl neutral
+    if step_idx % 4 == 2:
+        h = rng.choice([0.09, 0.11, 0.56, 0.78]) + rng.uniform(-0.03, 0.03)
+        s = rng.uniform(0.08, 0.18)
+        return {
+            "base": hsv255(h, s, rng.uniform(0.30, 0.36)),
+            "orbs": [
+                hsv255(h, s * 0.9, rng.uniform(0.68, 0.76)),
+                hsv255(h - 0.02, s * 1.1, rng.uniform(0.54, 0.62)),
+                hsv255(h + 0.02, s * 0.7, rng.uniform(0.76, 0.84)),
+                hsv255(h, s * 1.1, 0.18),
+                hsv255(h - 0.01, s, 0.44),
+                hsv255(h, s * 1.2, 0.14),
+            ],
+        }
+
+    h = (seed_h + step_idx * 0.61803398875 + rng.uniform(-0.04, 0.04)) % 1.0
+    s = rng.uniform(0.48, 0.86)
+    return {
+        "base": hsv255(h, s * 0.9, rng.uniform(0.09, 0.16)),
+        "orbs": [
+            hsv255(h, s, rng.uniform(0.76, 0.90)),
+            hsv255(h - 0.03, min(0.95, s * 1.05), rng.uniform(0.52, 0.68)),
+            hsv255(h + 0.03, s * 0.85, rng.uniform(0.84, 0.96)),
+            hsv255(h, s, 0.07),
+            hsv255(h - 0.015, s * 0.9, rng.uniform(0.42, 0.56)),
+            hsv255(h, s, 0.05),
+        ],
+    }
+
+
 def resolve_theme(theme_name: str, photo_path: Path) -> dict:
     parts = [p.strip() for p in theme_name.split(",") if p.strip()]
+    if "procedural" in parts or "unlimited" in parts:
+        rng = random.Random()
+        seed_h = rng.random()
+        palettes = [generate_procedural_palette(i, seed_h, rng) for i in range(64)]
+        return {"label": "procedural (unlimited + warm white)", "cycle_palettes": palettes}
     if len(parts) > 1:
         keys = [p for p in parts if p in THEMES]
         if keys:
@@ -542,7 +584,24 @@ def resolve_theme(theme_name: str, photo_path: Path) -> dict:
 
 
 def theme_at_time(theme: dict, t: float, cycle_secs: float) -> Tuple[np.ndarray, List[np.ndarray]]:
-    """Return (base_rgb, orbs_rgb_list) at time t; smoothly interpolates when cycle_keys is set."""
+    """Return (base_rgb, orbs_rgb_list) at time t; smoothly interpolates when cycle_keys or cycle_palettes is set."""
+    palettes = theme.get("cycle_palettes")
+    if palettes:
+        period = max(5.0, cycle_secs)
+        pos = (t / period) % len(palettes)
+        idx0 = int(pos)
+        idx1 = (idx0 + 1) % len(palettes)
+        frac = pos - idx0
+        blend = 0.0 if frac < 0.75 else (frac - 0.75) / 0.25
+        blend = blend * blend * (3.0 - 2.0 * blend)
+        t0, t1 = palettes[idx0], palettes[idx1]
+        base = np.array(t0["base"], dtype=np.float32) * (1.0 - blend) + np.array(t1["base"], dtype=np.float32) * blend
+        orbs = [
+            np.array(t0["orbs"][i], dtype=np.float32) * (1.0 - blend) + np.array(t1["orbs"][i], dtype=np.float32) * blend
+            for i in range(6)
+        ]
+        return base, orbs
+
     keys = theme.get("cycle_keys")
     if not keys:
         return (

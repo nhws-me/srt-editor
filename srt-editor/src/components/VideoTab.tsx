@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { openPath as openSystemPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import {
   CheckCircle2,
@@ -110,9 +111,11 @@ function AspectConfigCard({
   const [showColors, setShowColors] = useState(false);
   const [showTextStyle, setShowTextStyle] = useState(false);
   const isAutoTheme = selectedThemes.length === 1 && selectedThemes[0] === "auto";
-  const allThemesSelected = ALL_THEME_IDS.every((id) =>
-    selectedThemes.includes(id),
-  );
+  const isProceduralTheme = selectedThemes.includes("procedural");
+  const allThemesSelected =
+    !isAutoTheme &&
+    !isProceduralTheme &&
+    ALL_THEME_IDS.every((id) => selectedThemes.includes(id));
 
   return (
     <div className="ambient-subcard">
@@ -167,7 +170,13 @@ function AspectConfigCard({
               setShowTextStyle(false);
             }}
           >
-            เลือกสี ({isAutoTheme ? "auto" : `${selectedThemes.length} สี`})
+            เลือกสี (
+            {isAutoTheme
+              ? "auto"
+              : isProceduralTheme
+                ? "สุ่มอิสระไม่ซ้ำ"
+                : `${selectedThemes.length} สี`}
+            )
           </button>
           <button
             type="button"
@@ -186,7 +195,15 @@ function AspectConfigCard({
           <div className="ambient-popover-panel">
             <div className="ambient-group-head">
               <span className="muted">{t("ambient.pickThemes")}</span>
-              <div style={{ display: "flex", gap: 6 }}>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  className={isProceduralTheme ? "primary" : ""}
+                  onClick={() => onChangeThemes(["procedural"])}
+                >
+                  สุ่มอิสระไม่ซ้ำ (รวมขาวนวล)
+                </button>
                 <button
                   type="button"
                   disabled={disabled}
@@ -207,7 +224,8 @@ function AspectConfigCard({
             </div>
             <div className="ambient-theme-grid">
               {ALL_THEME_IDS.map((id) => {
-                const checked = !isAutoTheme && selectedThemes.includes(id);
+                const checked =
+                  !isAutoTheme && !isProceduralTheme && selectedThemes.includes(id);
                 return (
                   <label key={id} className="ambient-check-item">
                     <input
@@ -332,6 +350,7 @@ function AspectConfigCard({
 export function VideoTab() {
   const [showTech, setShowTech] = useState(false);
   const [showBatchVideo, setShowBatchVideo] = useState(false);
+  const [completedFiles, setCompletedFiles] = useState<string[]>([]);
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState<{ ok: boolean; text: string } | null>(
     null,
@@ -614,6 +633,7 @@ export function VideoTab() {
         let errCount = 0;
         const jobs = buildJobs();
 
+        const batchCreated: string[] = [];
         for (let i = 0; i < selectedBatch.length; i++) {
           if (useAppStore.getState().videoStopRequested) break;
           const cur = selectedBatch[i];
@@ -631,7 +651,7 @@ export function VideoTab() {
 
           try {
             const srtContent = await readTextFile(cur.srtPath);
-            await invoke<{ files: string[] }>("render_ambient_video", {
+            const res = await invoke<{ files: string[] }>("render_ambient_video", {
               pythonPath,
               mediaPath: cur.path,
               photoPath: chosenPhoto,
@@ -649,6 +669,7 @@ export function VideoTab() {
               introCue,
             });
             doneCount++;
+            batchCreated.push(...res.files);
             appendLog(`[Batch Video] Done ${cur.name}`, "ok");
             if (notifySound && i < selectedBatch.length - 1) {
               playAlignNotificationSound(1);
@@ -667,6 +688,9 @@ export function VideoTab() {
           });
           if (notifySound && doneCount > 0) {
             playAlignNotificationSound(2);
+          }
+          if (batchCreated.length > 0) {
+            setCompletedFiles(batchCreated);
           }
           toast.ok(t("batchVideo.finished", { done: doneCount, error: errCount }));
         } else {
@@ -709,6 +733,9 @@ export function VideoTab() {
           `Ambient video ready (${res.files.length} file(s)) in ${outDir}`,
           "ok",
         );
+        if (res.files.length > 0) {
+          setCompletedFiles(res.files);
+        }
         toast.ok(t("toast.ambientDone", { count: res.files.length }));
       }
     } catch (e) {
@@ -1217,6 +1244,59 @@ export function VideoTab() {
 
       {showBatchVideo && (
         <BatchVideoDialog onClose={() => setShowBatchVideo(false)} />
+      )}
+
+      {completedFiles.length > 0 && (
+        <div className="modal-backdrop" onClick={() => setCompletedFiles([])}>
+          <div className="modal modal-narrow" onClick={(e) => e.stopPropagation()}>
+            <h2>
+              <CheckCircle2 size={18} style={{ color: "var(--ok)" }} />{" "}
+              สร้างวิดีโอเสร็จเรียบร้อยแล้ว!
+            </h2>
+            <p style={{ margin: "6px 0 12px" }}>
+              ต้องการเปิดดูไฟล์วิดีโอที่สร้างเสร็จเลยไหม?
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 240, overflowY: "auto" }}>
+              {completedFiles.map((file) => (
+                <div
+                  key={file}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "8px 10px",
+                    borderRadius: 8,
+                    border: "1px solid var(--border)",
+                    background: "var(--bg-raised)",
+                  }}
+                >
+                  <span style={{ flex: 1, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={file}>
+                    {file.split(/[\\/]/).pop()}
+                  </span>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => void openSystemPath(file)}
+                  >
+                    ▶ เปิดดูไฟล์
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void revealItemInDir(file)}
+                  >
+                    <FolderOpen size={13} /> โฟลเดอร์
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="modal-actions" style={{ marginTop: 14 }}>
+              <span className="spacer" />
+              <button type="button" onClick={() => setCompletedFiles([])}>
+                ปิด
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
