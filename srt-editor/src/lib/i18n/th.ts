@@ -291,7 +291,7 @@ export const th: Dict = {
   "projects.importHint": "เปิดไฟล์โปรเจกต์ที่มีคนแชร์มาให้",
 
   "about.title": "เกี่ยวกับ",
-  "about.tagline": "สร้าง แก้ไข และแปลซับไตเติล",
+  "about.tagline": "จับคู่ซับไตเติล ตัดต่อเสียงธรรมะ และสร้างวิดีโออัตโนมัติ (RTX GPU)",
   "about.version": "เวอร์ชันแอป",
   "about.bundle": "เวอร์ชันของแพ็กเกจ",
   "about.identifier": "ตัวระบุแอป",

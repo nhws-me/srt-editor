@@ -23,6 +23,8 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
   const mismatch = info != null && info.version !== APP_VERSION;
 
   const rows: [string, string][] = [
+    ["โปรเจกต์", "SRT Studio + Sermon-Transcriber + Dhamma Video Maker"],
+    ["ผู้ใช้งาน / ช่องทาง", "nhws-me (github.com/nhws-me/srt-editor)"],
     [t("about.version"), APP_VERSION],
     ...(info
       ? ([

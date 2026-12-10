@@ -21,6 +21,7 @@ import { formatSrtTime } from "../lib/srt/time";
 import { blocksToSrt } from "../lib/srt/generate";
 import { saveTextFile } from "../lib/audio/tauri";
 import { AUDIO_EXT, VIDEO_EXT } from "../lib/media/kind";
+import { PlayerPane } from "./PlayerPane";
 import {
   buildClipRanges,
   exportAudioClips,
@@ -64,8 +65,66 @@ export function AudioClipsTab() {
   const [previewIdx, setPreviewIdx] = useState(-1);
   const previewRangesRef = useRef<ClipRange[]>([]);
   const previewStepRef = useRef(0);
+  const anchorIdxRef = useRef<number | null>(null);
 
   const selectedSet = useMemo(() => new Set(selectedBlockIds), [selectedBlockIds]);
+
+  const handleRowClick = (
+    e: React.MouseEvent,
+    blockId: string,
+    globalIdx: number,
+  ) => {
+    setActiveId(blockId);
+    if (e.shiftKey && anchorIdxRef.current !== null) {
+      const lo = Math.min(anchorIdxRef.current, globalIdx);
+      const hi = Math.max(anchorIdxRef.current, globalIdx);
+      const rangeIds = blocks.slice(lo, hi + 1).map((b) => b.id);
+      const merged = Array.from(new Set([...selectedBlockIds, ...rangeIds]));
+      useAppStore.setState({ selectedBlockIds: merged });
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      toggleBlockSelected(blockId);
+      anchorIdxRef.current = globalIdx;
+      return;
+    }
+    anchorIdxRef.current = globalIdx;
+  };
+
+  const handleTableKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (filteredBlocks.length === 0) return;
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (activeBlock) {
+        toggleBlockSelected(activeBlock.id);
+        anchorIdxRef.current = activeIdx;
+      }
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const curPos = filteredBlocks.findIndex((b) => b.id === activeBlock?.id);
+      const nextPos =
+        e.key === "ArrowDown"
+          ? Math.min(filteredBlocks.length - 1, curPos + 1)
+          : Math.max(0, curPos - 1);
+      const target = filteredBlocks[nextPos];
+      if (target) {
+        setActiveId(target.id);
+        if (e.shiftKey) {
+          const gIdx = blocks.findIndex((b) => b.id === target.id);
+          if (anchorIdxRef.current !== null && gIdx >= 0) {
+            const lo = Math.min(anchorIdxRef.current, gIdx);
+            const hi = Math.max(anchorIdxRef.current, gIdx);
+            const rangeIds = blocks.slice(lo, hi + 1).map((b) => b.id);
+            useAppStore.setState({
+              selectedBlockIds: Array.from(new Set([...selectedBlockIds, ...rangeIds])),
+            });
+          }
+        }
+      }
+    }
+  };
 
   const filteredBlocks = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -378,7 +437,7 @@ export function AudioClipsTab() {
           </button>
         </div>
 
-        <div className="sermon-toolbar-row">
+        <div className="sermon-toolbar-row sermon-actions-single">
           <button type="button" onClick={selectAllBlocks} disabled={blocks.length === 0}>
             [✓] ทั้งหมด
           </button>
@@ -418,24 +477,20 @@ export function AudioClipsTab() {
           >
             +
           </button>
-        </div>
-
-        <div className="sermon-toolbar-row sermon-nudge-row">
+          <span className="toolbar-sep" aria-hidden="true" />
           <span className="muted">เริ่ม:</span>
           <button type="button" onClick={() => nudgeStart(-0.1)} disabled={!activeBlock}>
-            -0.1s
+            -0.1
           </button>
           <button type="button" onClick={() => nudgeStart(0.1)} disabled={!activeBlock}>
-            +0.1s
+            +0.1
           </button>
-          <span className="muted" style={{ marginLeft: 6 }}>
-            จบ:
-          </span>
+          <span className="muted">จบ:</span>
           <button type="button" onClick={() => nudgeEnd(-0.1)} disabled={!activeBlock}>
-            -0.1s
+            -0.1
           </button>
           <button type="button" onClick={() => nudgeEnd(0.1)} disabled={!activeBlock}>
-            +0.1s
+            +0.1
           </button>
           <button
             type="button"
@@ -445,12 +500,18 @@ export function AudioClipsTab() {
             ⏭ จบชนท่อนถัดไป
           </button>
           <span className="spacer" />
-          <span className="muted">
-            เลือก {selectedBlockIds.length} / {blocks.length} ท่อน
+          <span className="muted" style={{ fontSize: 12 }}>
+            เลือก {selectedBlockIds.length}/{blocks.length}
           </span>
         </div>
 
-        <div className="sermon-table-wrap" style={{ fontSize: tableFontPx }}>
+        <div
+          className="sermon-table-wrap"
+          style={{ fontSize: tableFontPx }}
+          tabIndex={0}
+          onKeyDown={handleTableKeyDown}
+          title="กด Spacebar เพื่อติ๊ก/ยกเลิก • Shift+คลิก เลือกช่วง • Ctrl+คลิก เลือกทีละแถว"
+        >
           {blocks.length === 0 ? (
             <p className="muted" style={{ padding: 24, textAlign: "center" }}>
               ยังไม่มีรายการซับ — เปิดไฟล์เสียง/ซับ หรือไปสร้างซับที่แท็บ 1. ทำ Subtitles ก่อน
@@ -476,7 +537,7 @@ export function AudioClipsTab() {
                     <tr
                       key={b.id}
                       className={`${checked ? "is-checked" : ""} ${isActive ? "is-active" : ""}`}
-                      onClick={() => setActiveId(b.id)}
+                      onClick={(e) => handleRowClick(e, b.id, globalIdx)}
                       onDoubleClick={() => {
                         setActiveId(b.id);
                         const media = getMedia();
@@ -539,6 +600,9 @@ export function AudioClipsTab() {
 
         <section className="sermon-group">
           <h4>2. มีเดียเพลย์เยอร์ (พรีวิวฟังท่อนที่เลือกต่อกัน)</h4>
+          <div className="sermon-embedded-player">
+            <PlayerPane />
+          </div>
           <div className="sermon-btn-row">
             <button
               type="button"

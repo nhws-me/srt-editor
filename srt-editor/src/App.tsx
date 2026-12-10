@@ -14,7 +14,6 @@ import { applyTheme, applyUiFont } from "./lib/theme";
 import { toast } from "./state/toasts";
 import { Toolbar } from "./components/Toolbar";
 import { ExportMenu } from "./components/ExportMenu";
-import { PlayerPane } from "./components/PlayerPane";
 import { ProcessPanel } from "./components/ProcessPanel";
 import { BlockList } from "./components/BlockList";
 import { AlignPanel } from "./components/AlignPanel";
@@ -40,7 +39,6 @@ function App() {
   const processWidth = useAppStore((s) => s.settings.processWidth);
   const showProcessPanel = useAppStore((s) => s.settings.showProcessPanel);
   const mediaHeight = useAppStore((s) => s.settings.mediaHeight);
-  const mediaUrl = useAppStore((s) => s.mediaUrl);
   const mediaPath = useAppStore((s) => s.mediaPath);
   const workspaceTab = useAppStore((s) => s.workspaceTab);
   const setWorkspaceTab = useAppStore((s) => s.setWorkspaceTab);
@@ -204,34 +202,6 @@ function App() {
       }
     >
       <Toolbar />
-      {workspaceTab === "audio" && <PlayerPane />}
-      {workspaceTab === "audio" && layout === "top" && mediaUrl && (
-        <Splitter
-          className="splitter-player"
-          cssVar="--media-h"
-          axis="y"
-          width={mediaHeight}
-          min={120}
-          max={640}
-          defaultWidth={DEFAULT_SETTINGS.mediaHeight}
-          direction={1}
-          title={t("player.mediaResize")}
-          onCommit={(px) => setPaneWidth("mediaHeight", px)}
-        />
-      )}
-      {workspaceTab === "audio" && (
-        <Splitter
-          className="splitter-sidebar"
-          cssVar="--sidebar-w"
-          width={sidebarWidth}
-          min={240}
-          max={900}
-          defaultWidth={DEFAULT_SETTINGS.sidebarWidth}
-          direction={1}
-          title="Player column width"
-          onCommit={(px) => setPaneWidth("sidebarWidth", px)}
-        />
-      )}
       <div className="body">
         <div className="workspace">
           {workspaceTab === "blocks" && (

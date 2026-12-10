@@ -608,6 +608,65 @@ def make_rounded_card(photo_path: Path, size: int, radius: int = 24) -> Image.Im
     return shadow
 
 
+_SHARED_GRID_CACHE: Dict[Tuple[int, int, int, int], Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+_SHARED_GPU_GRID_CACHE: Dict[Tuple[int, int, int, int], Tuple] = {}
+_GAUSSIAN_KERNEL_CACHE: Dict[float, Tuple] = {}
+
+
+def _get_shared_grids(width: int, height: int, lw: int, lh: int):
+    key = (width, height, lw, lh)
+    cached = _SHARED_GRID_CACHE.get(key)
+    if cached is not None:
+        return cached
+    yy, xx = np.mgrid[0:lh, 0:lw].astype(np.float32)
+    dist = np.sqrt(((xx - lw * 0.5) / (lw * 0.5)) ** 2 + ((yy - lh * 0.45) / (lh * 0.5)) ** 2)
+    vig_alpha = np.clip(0.04 + 0.48 * np.clip(dist, 0.0, 1.0), 0.04, 0.52)
+    vig_mul = (1.0 - vig_alpha)[..., None].astype(np.float32)
+    rng = np.random.default_rng(42)
+    grain = rng.normal(0.0, 4.0, size=(height, width, 1)).astype(np.int16)
+    _SHARED_GRID_CACHE[key] = (yy, xx, vig_mul, grain)
+    return _SHARED_GRID_CACHE[key]
+
+
+def _get_shared_gpu_grids(width: int, height: int, lw: int, lh: int):
+    key = (width, height, lw, lh)
+    cached = _SHARED_GPU_GRID_CACHE.get(key)
+    if cached is not None:
+        return cached
+    yy, xx, vig_mul, grain = _get_shared_grids(width, height, lw, lh)
+    dev = torch.device("cuda")
+    res = (
+        torch.from_numpy(xx).to(dev),
+        torch.from_numpy(yy).to(dev),
+        torch.from_numpy(vig_mul).to(dev),
+        torch.from_numpy(grain.astype(np.float32)).to(dev),
+    )
+    _SHARED_GPU_GRID_CACHE[key] = res
+    return res
+
+
+def _gpu_gaussian_blur_nchw(nchw, radius: float):
+    """Separable 2D Gaussian blur on CUDA NCHW (1, 4, H, W) tensor matching Pillow sigma=radius."""
+    if radius <= 0.05:
+        return nchw
+    dev = nchw.device
+    key = round(float(radius), 3)
+    cached = _GAUSSIAN_KERNEL_CACHE.get(key)
+    if cached is None:
+        sigma = float(radius)
+        k_rad = max(1, int(math.ceil(sigma * 3.0)))
+        xs = torch.arange(-k_rad, k_rad + 1, device=dev, dtype=torch.float32)
+        k1d = torch.exp(-0.5 * (xs / sigma) ** 2)
+        k1d = k1d / k1d.sum()
+        kh = k1d.view(1, 1, 1, -1).expand(4, 1, 1, -1).contiguous()
+        kv = k1d.view(1, 1, -1, 1).expand(4, 1, -1, 1).contiguous()
+        cached = (kh, kv, k_rad)
+        _GAUSSIAN_KERNEL_CACHE[key] = cached
+    kh, kv, k_rad = cached
+    x = F.conv2d(nchw, kh, padding=(0, k_rad), groups=4)
+    return F.conv2d(x, kv, padding=(k_rad, 0), groups=4)
+
+
 class AnimatedBackdrop:
     """
     Renders dhamma-player's moving 6-orb fluid canvas + ambient diffusion + film grain
@@ -636,17 +695,9 @@ class AnimatedBackdrop:
         self.lw = max(120, width // 8)
         self.lh = max(120, height // 8)
         self.max_dim = max(self.lw, self.lh)
-        self.yy, self.xx = np.mgrid[0:self.lh, 0:self.lw].astype(np.float32)
-
-        # Precompute ambient-diffusion radial vignette at low res
-        lyy, lxx = np.mgrid[0:self.lh, 0:self.lw].astype(np.float32)
-        dist = np.sqrt(((lxx - self.lw * 0.5) / (self.lw * 0.5)) ** 2 + ((lyy - self.lh * 0.45) / (self.lh * 0.5)) ** 2)
-        vig_alpha = np.clip(0.04 + 0.48 * np.clip(dist, 0.0, 1.0), 0.04, 0.52)
-        self.vig_mul = (1.0 - vig_alpha)[..., None].astype(np.float32)
-
-        # Subtle film grain
-        rng = np.random.default_rng(42)
-        self.grain = rng.normal(0.0, 4.0, size=(height, width, 1)).astype(np.int16)
+        self.yy, self.xx, self.vig_mul, self.grain = _get_shared_grids(
+            width, height, self.lw, self.lh
+        )
 
         # Card overlay (for card-left, card-right, mini-top, card-top)
         self.card_overlay: Optional[Image.Image] = None
@@ -891,10 +942,9 @@ class AnimatedBackdrop:
         if HAS_CUDA_TORCH and torch is not None:
             try:
                 dev = torch.device("cuda")
-                self.xx_t = torch.from_numpy(self.xx).to(dev)
-                self.yy_t = torch.from_numpy(self.yy).to(dev)
-                self.vig_mul_t = torch.from_numpy(self.vig_mul).to(dev)
-                self.grain_t = torch.from_numpy(self.grain.astype(np.float32)).to(dev)
+                self.xx_t, self.yy_t, self.vig_mul_t, self.grain_t = _get_shared_gpu_grids(
+                    width, height, self.lw, self.lh
+                )
                 if layout == "blend":
                     self.p_luma_t = torch.from_numpy(self.p_luma).to(dev)
                     self.p_alpha_t = torch.from_numpy(self.p_alpha).to(dev)
@@ -905,7 +955,7 @@ class AnimatedBackdrop:
             except Exception:
                 self.gpu_ready = False
 
-    def render_bg_gpu(self, t: float, cycle_secs: float = 45.0):
+    def render_bg_gpu(self, t: float, cycle_secs: float = 45.0, apply_overlay: bool = True):
         dev = torch.device("cuda")
         ft = t * 1.2
         base_np, orb_colors_np = theme_at_time(self.theme, t, cycle_secs)
@@ -937,17 +987,18 @@ class AnimatedBackdrop:
         up = F.interpolate(nchw, size=(self.height, self.width), mode="bilinear", align_corners=False)
         out = (up.squeeze(0).permute(1, 2, 0) + self.grain_t).clamp(0.0, 255.0)
 
-        if self.layout == "blend":
-            y1, y2 = self.py, self.py + self.ph
-            x1, x2 = self.px, self.px + self.pw
-            bg_patch = out[y1:y2, x1:x2]
-            bg_luma = (0.299 * bg_patch[..., 0:1] + 0.587 * bg_patch[..., 1:2] + 0.114 * bg_patch[..., 2:3])
-            lum_patch = (bg_patch + (self.p_luma_t - bg_luma)).clamp(0.0, 255.0)
-            out[y1:y2, x1:x2] = (bg_patch * (1.0 - self.p_alpha_t) + lum_patch * self.p_alpha_t).clamp(0.0, 255.0)
-        elif self.card_bbox is not None and hasattr(self, "card_rgb_t"):
-            x1, y1, x2, y2 = self.card_bbox
-            patch = out[y1:y2, x1:x2]
-            out[y1:y2, x1:x2] = (patch * (1.0 - self.card_alpha_t) + self.card_rgb_t * self.card_alpha_t).clamp(0.0, 255.0)
+        if apply_overlay:
+            if self.layout == "blend":
+                y1, y2 = self.py, self.py + self.ph
+                x1, x2 = self.px, self.px + self.pw
+                bg_patch = out[y1:y2, x1:x2]
+                bg_luma = (0.299 * bg_patch[..., 0:1] + 0.587 * bg_patch[..., 1:2] + 0.114 * bg_patch[..., 2:3])
+                lum_patch = (bg_patch + (self.p_luma_t - bg_luma)).clamp(0.0, 255.0)
+                out[y1:y2, x1:x2] = (bg_patch * (1.0 - self.p_alpha_t) + lum_patch * self.p_alpha_t).clamp(0.0, 255.0)
+            elif self.card_bbox is not None and hasattr(self, "card_rgb_t"):
+                x1, y1, x2, y2 = self.card_bbox
+                patch = out[y1:y2, x1:x2]
+                out[y1:y2, x1:x2] = (patch * (1.0 - self.card_alpha_t) + self.card_rgb_t * self.card_alpha_t).clamp(0.0, 255.0)
         return out
 
     def render_bg_arr(self, t: float, cycle_secs: float = 45.0, apply_overlay: bool = True) -> np.ndarray:
@@ -1123,49 +1174,86 @@ def build_cue_layouts(
             (active_rgb[0], active_rgb[1], active_rgb[2], 255),
         )
 
-        # Stronger dreamy outer glow + 1.3px soft blur
-        glow_layer = raw_active.filter(ImageFilter.GaussianBlur(radius=10.0))
-        g_arr = np.asarray(glow_layer, dtype=np.float32).copy()
-        g_arr[..., 3] *= 0.38
-        glow_layer = Image.fromarray(g_arr.astype(np.uint8), mode="RGBA")
-
-        soft_text = raw_active.filter(ImageFilter.GaussianBlur(radius=1.3))
-        t_arr = np.asarray(soft_text, dtype=np.float32).copy()
-        t_arr[..., 3] *= active_opacity
-        soft_text = Image.fromarray(t_arr.astype(np.uint8), mode="RGBA")
-
-        active_sprite = Image.alpha_composite(glow_layer, soft_text)
-
         sprites = {}
         sprite_np = {}
-        for bl in blur_levels:
-            bl_img = base_sprite.filter(ImageFilter.GaussianBlur(radius=bl))
-            sprites[bl] = bl_img
-            bl_arr = np.asarray(bl_img, dtype=np.float32)
-            sprite_np[bl] = (bl_arr[..., :3].copy(), (bl_arr[..., 3:4] / 255.0).copy())
-
-        act_arr = np.asarray(active_sprite, dtype=np.float32)
-        col_has_text = np.where(act_arr[..., 3].max(axis=0) > 10)[0]
-        x_min = int(col_has_text[0]) if len(col_has_text) > 0 else 0
-        x_max = int(col_has_text[-1]) if len(col_has_text) > 0 else 0
-
-        y_center = cur_y + block_h / 2.0
-        act_rgb = act_arr[..., :3].copy()
-        act_alp = (act_arr[..., 3:4] / 255.0).copy()
         sprite_gpu = None
         act_rgb_t = None
         act_alp_t = None
         if HAS_CUDA_TORCH and torch is not None:
             try:
                 dev = torch.device("cuda")
-                sprite_gpu = {
-                    bl: (torch.from_numpy(r).to(dev), torch.from_numpy(a).to(dev))
-                    for bl, (r, a) in sprite_np.items()
-                }
-                act_rgb_t = torch.from_numpy(act_rgb).to(dev)
-                act_alp_t = torch.from_numpy(act_alp).to(dev)
+                base_nchw = (
+                    torch.from_numpy(np.asarray(base_sprite, dtype=np.float32))
+                    .to(dev)
+                    .permute(2, 0, 1)
+                    .unsqueeze(0)
+                )
+                sprite_gpu = {}
+                for bl in blur_levels:
+                    bl_hwc = _gpu_gaussian_blur_nchw(base_nchw, bl).squeeze(0).permute(1, 2, 0)
+                    sprite_gpu[bl] = (
+                        bl_hwc[..., :3].contiguous(),
+                        (bl_hwc[..., 3:4] / 255.0).clamp(0.0, 1.0).contiguous(),
+                    )
+
+                raw_nchw = (
+                    torch.from_numpy(np.asarray(raw_active, dtype=np.float32))
+                    .to(dev)
+                    .permute(2, 0, 1)
+                    .unsqueeze(0)
+                )
+                glow_hwc = _gpu_gaussian_blur_nchw(raw_nchw, 10.0).squeeze(0).permute(1, 2, 0)
+                g_rgb = glow_hwc[..., :3]
+                g_alp = (glow_hwc[..., 3:4] / 255.0 * 0.38).clamp(0.0, 1.0)
+
+                soft_hwc = _gpu_gaussian_blur_nchw(raw_nchw, 1.3).squeeze(0).permute(1, 2, 0)
+                s_rgb = soft_hwc[..., :3]
+                s_alp = (soft_hwc[..., 3:4] / 255.0 * active_opacity).clamp(0.0, 1.0)
+
+                # Porter-Duff "soft over glow" directly on GPU
+                out_alp = (s_alp + g_alp * (1.0 - s_alp)).clamp(0.0, 1.0)
+                denom = out_alp.clamp(min=1e-6)
+                out_rgb = ((s_rgb * s_alp + g_rgb * g_alp * (1.0 - s_alp)) / denom).clamp(0.0, 255.0)
+                act_rgb_t = out_rgb.contiguous()
+                act_alp_t = out_alp.contiguous()
+
+                nz_cols = torch.where(act_alp_t[..., 0].max(dim=0).values > (10.0 / 255.0))[0]
+                x_min = int(nz_cols[0].item()) if nz_cols.numel() > 0 else 0
+                x_max = int(nz_cols[-1].item()) if nz_cols.numel() > 0 else 0
+
+                active_sprite = raw_active
+                act_rgb = np.empty((0, 0, 3), dtype=np.float32)
+                act_alp = np.empty((0, 0, 1), dtype=np.float32)
             except Exception:
                 sprite_gpu = None
+
+        if sprite_gpu is None:
+            # CPU Pillow fallback
+            glow_layer = raw_active.filter(ImageFilter.GaussianBlur(radius=10.0))
+            g_arr = np.asarray(glow_layer, dtype=np.float32).copy()
+            g_arr[..., 3] *= 0.38
+            glow_layer = Image.fromarray(g_arr.astype(np.uint8), mode="RGBA")
+
+            soft_text = raw_active.filter(ImageFilter.GaussianBlur(radius=1.3))
+            t_arr = np.asarray(soft_text, dtype=np.float32).copy()
+            t_arr[..., 3] *= active_opacity
+            soft_text = Image.fromarray(t_arr.astype(np.uint8), mode="RGBA")
+
+            active_sprite = Image.alpha_composite(glow_layer, soft_text)
+            for bl in blur_levels:
+                bl_img = base_sprite.filter(ImageFilter.GaussianBlur(radius=bl))
+                sprites[bl] = bl_img
+                bl_arr = np.asarray(bl_img, dtype=np.float32)
+                sprite_np[bl] = (bl_arr[..., :3].copy(), (bl_arr[..., 3:4] / 255.0).copy())
+
+            act_arr = np.asarray(active_sprite, dtype=np.float32)
+            col_has_text = np.where(act_arr[..., 3].max(axis=0) > 10)[0]
+            x_min = int(col_has_text[0]) if len(col_has_text) > 0 else 0
+            x_max = int(col_has_text[-1]) if len(col_has_text) > 0 else 0
+            act_rgb = act_arr[..., :3].copy()
+            act_alp = (act_arr[..., 3:4] / 255.0).copy()
+
+        y_center = cur_y + block_h / 2.0
 
         layouts.append(
             RenderedCueLayout(
@@ -1626,6 +1714,125 @@ def _composite_blend_portrait(
     bg_arr[y1:y2, x1:x2] = np.clip(patch * (1.0 - a) + lum_patch * a, 0.0, 255.0)
 
 
+def _ensure_gpu_transition_assets(bd: "AnimatedBackdrop") -> None:
+    if getattr(bd, "_gpu_trans_ready", False):
+        return
+    dev = torch.device("cuda")
+    if bd.card_img is not None:
+        arr = np.asarray(bd.card_img, dtype=np.float32)
+        bd._card_img_t = torch.from_numpy(arr).to(dev)
+    else:
+        bd._card_img_t = None
+    if bd.text_overlay is not None:
+        arr = np.asarray(bd.text_overlay, dtype=np.float32)
+        bd._text_ov_t = torch.from_numpy(arr).to(dev)
+    else:
+        bd._text_ov_t = None
+    bd._gpu_trans_ready = True
+
+
+def _gpu_composite_rgba(bg_t, rgba_t, dest_x: int, dest_y: int, weight: float) -> None:
+    if weight <= 0.001 or rgba_t is None:
+        return
+    fh, fw = bg_t.shape[0], bg_t.shape[1]
+    ih, iw = rgba_t.shape[0], rgba_t.shape[1]
+    x1 = max(0, dest_x)
+    y1 = max(0, dest_y)
+    x2 = min(fw, dest_x + iw)
+    y2 = min(fh, dest_y + ih)
+    if x2 <= x1 or y2 <= y1:
+        return
+    sx1, sy1 = x1 - dest_x, y1 - dest_y
+    sx2, sy2 = sx1 + (x2 - x1), sy1 + (y2 - y1)
+    src = rgba_t[sy1:sy2, sx1:sx2]
+    a = (src[..., 3:4] / 255.0) * weight
+    patch = bg_t[y1:y2, x1:x2]
+    bg_t[y1:y2, x1:x2] = (patch * (1.0 - a) + src[..., :3] * a).clamp(0.0, 255.0)
+
+
+def _gpu_composite_blend_portrait(
+    bg_t,
+    bd: "AnimatedBackdrop",
+    dest_x: int,
+    dest_y: int,
+    dest_w: int,
+    dest_h: int,
+    weight: float,
+) -> None:
+    if weight <= 0.001 or dest_w <= 0 or dest_h <= 0:
+        return
+    fh, fw = bg_t.shape[0], bg_t.shape[1]
+    x1 = max(0, dest_x)
+    y1 = max(0, dest_y)
+    x2 = min(fw, dest_x + dest_w)
+    y2 = min(fh, dest_y + dest_h)
+    if x2 <= x1 or y2 <= y1:
+        return
+    luma_nchw = bd.p_luma_t.permute(2, 0, 1).unsqueeze(0)
+    alp_nchw = bd.p_alpha_t.permute(2, 0, 1).unsqueeze(0)
+    luma_rs = F.interpolate(luma_nchw, size=(dest_h, dest_w), mode="bilinear", align_corners=False).squeeze(0).permute(1, 2, 0)
+    alp_rs = F.interpolate(alp_nchw, size=(dest_h, dest_w), mode="bilinear", align_corners=False).squeeze(0).permute(1, 2, 0)
+    sx1, sy1 = x1 - dest_x, y1 - dest_y
+    sx2, sy2 = sx1 + (x2 - x1), sy1 + (y2 - y1)
+    luma = luma_rs[sy1:sy2, sx1:sx2]
+    a = alp_rs[sy1:sy2, sx1:sx2] * weight
+    patch = bg_t[y1:y2, x1:x2]
+    bg_luma = 0.299 * patch[..., 0:1] + 0.587 * patch[..., 1:2] + 0.114 * patch[..., 2:3]
+    lum_patch = (patch + (luma - bg_luma)).clamp(0.0, 255.0)
+    bg_t[y1:y2, x1:x2] = (patch * (1.0 - a) + lum_patch * a).clamp(0.0, 255.0)
+
+
+def _render_layout_transition_gpu(
+    bg_t,
+    bd_a: "AnimatedBackdrop",
+    bd_b: "AnimatedBackdrop",
+    alpha: float,
+):
+    out = bg_t.clone()
+    _ensure_gpu_transition_assets(bd_a)
+    _ensure_gpu_transition_assets(bd_b)
+    ax, ay, aw, ah = bd_a.photo_rect
+    bx, by, bw, bh = bd_b.photo_rect
+
+    cur_x = int(round(ax + (bx - ax) * alpha))
+    cur_y = int(round(ay + (by - ay) * alpha))
+    cur_w = max(16, int(round(aw + (bw - aw) * alpha)))
+    cur_h = max(16, int(round(ah + (bh - ah) * alpha)))
+
+    tax, tay = bd_a.text_anchor
+    tbx, tby = bd_b.text_anchor
+    tdx = tbx - tax
+    tdy = tby - tay
+
+    w_a = 1.0 - alpha
+    if bd_a.layout == "blend":
+        _gpu_composite_blend_portrait(out, bd_a, cur_x, cur_y, cur_w, cur_h, w_a)
+    elif bd_a._card_img_t is not None:
+        pad_a = int(round(bd_a.card_pad * (cur_w / max(1, aw))))
+        c_nchw = bd_a._card_img_t.permute(2, 0, 1).unsqueeze(0)
+        card_a = F.interpolate(c_nchw, size=(cur_h + pad_a * 2, cur_w + pad_a * 2), mode="bilinear", align_corners=False).squeeze(0).permute(1, 2, 0)
+        _gpu_composite_rgba(out, card_a, cur_x - pad_a, cur_y - pad_a, w_a)
+        _gpu_composite_rgba(out, bd_a._text_ov_t, int(round(tdx * alpha)), int(round(tdy * alpha)), w_a)
+
+    w_b = alpha
+    if bd_b.layout == "blend":
+        _gpu_composite_blend_portrait(out, bd_b, cur_x, cur_y, cur_w, cur_h, w_b)
+    elif bd_b._card_img_t is not None:
+        pad_b = int(round(bd_b.card_pad * (cur_w / max(1, bw))))
+        c_nchw = bd_b._card_img_t.permute(2, 0, 1).unsqueeze(0)
+        card_b = F.interpolate(c_nchw, size=(cur_h + pad_b * 2, cur_w + pad_b * 2), mode="bilinear", align_corners=False).squeeze(0).permute(1, 2, 0)
+        _gpu_composite_rgba(out, card_b, cur_x - pad_b, cur_y - pad_b, w_b)
+        _gpu_composite_rgba(
+            out,
+            bd_b._text_ov_t,
+            int(round(-tdx * (1.0 - alpha))),
+            int(round(-tdy * (1.0 - alpha))),
+            w_b,
+        )
+
+    return out
+
+
 def _render_layout_transition(
     bg_rgb_arr: np.ndarray,
     bd_a: "AnimatedBackdrop",
@@ -1831,16 +2038,26 @@ def generate_video(
                     trans_span = max(0.01, intro_end - intro_trans_start)
                     alpha = (t - intro_trans_start) / trans_span
                     alpha = alpha * alpha * (3.0 - 2.0 * alpha)
-                    bg_only_arr = intro_bd.render_bg_arr(t, cycle_secs, apply_overlay=False)
-                    morphed_bg = _render_layout_transition(bg_only_arr, intro_bd, bd_target, alpha)
-                    # Fade subtitles in during the intro->content morph
-                    sub_arr = composite_lyrics_arr(
-                        morphed_bg.copy(),
-                        layouts_by_w[pw_t], t, px_t, py_t, pw_t, ph_t, fy_t,
-                        inactive_base_alpha=inactive_opacity,
-                    )
-                    blended = morphed_bg.astype(np.float32) * (1.0 - alpha) + sub_arr.astype(np.float32) * alpha
-                    frame_bytes = np.clip(blended, 0, 255).astype(np.uint8).tobytes()
+                    if use_gpu_render and intro_bd.gpu_ready:
+                        bg_t = intro_bd.render_bg_gpu(t, cycle_secs, apply_overlay=False)
+                        morphed_t = _render_layout_transition_gpu(bg_t, intro_bd, bd_target, alpha)
+                        sub_t = composite_lyrics_gpu(
+                            morphed_t.clone(),
+                            layouts_by_w[pw_t], t, px_t, py_t, pw_t, ph_t, fy_t,
+                            inactive_base_alpha=inactive_opacity,
+                        )
+                        blended_t = (morphed_t * (1.0 - alpha) + sub_t * alpha).clamp(0.0, 255.0)
+                        frame_bytes = blended_t.byte().cpu().numpy().tobytes()
+                    else:
+                        bg_only_arr = intro_bd.render_bg_arr(t, cycle_secs, apply_overlay=False)
+                        morphed_bg = _render_layout_transition(bg_only_arr, intro_bd, bd_target, alpha)
+                        sub_arr = composite_lyrics_arr(
+                            morphed_bg.copy(),
+                            layouts_by_w[pw_t], t, px_t, py_t, pw_t, ph_t, fy_t,
+                            inactive_base_alpha=inactive_opacity,
+                        )
+                        blended = morphed_bg.astype(np.float32) * (1.0 - alpha) + sub_arr.astype(np.float32) * alpha
+                        frame_bytes = np.clip(blended, 0, 255).astype(np.uint8).tobytes()
             elif len(slots) > 1:
                 slot_idx = int(t // period) % len(slots)
                 within = t - int(t // period) * period
@@ -1850,20 +2067,30 @@ def generate_video(
                     alpha = alpha * alpha * (3.0 - 2.0 * alpha)
                     next_idx = (slot_idx + 1) % len(slots)
                     lay_b, bd_b, px_b, py_b, pw_b, ph_b, fy_b = slots[next_idx]
-                    bg_only_arr = bd_a.render_bg_arr(t, cycle_secs, apply_overlay=False)
-                    morphed_bg = _render_layout_transition(bg_only_arr, bd_a, bd_b, alpha)
                     cur_px = int(round(px_a + (px_b - px_a) * alpha))
                     cur_py = int(round(py_a + (py_b - py_a) * alpha))
                     cur_pw = int(round(pw_a + (pw_b - pw_a) * alpha))
                     cur_ph = int(round(ph_a + (ph_b - ph_a) * alpha))
                     cur_fy = fy_a + (fy_b - fy_a) * alpha
                     cur_layouts = layouts_by_w[pw_a if alpha < 0.5 else pw_b]
-                    frame_arr = composite_lyrics_arr(
-                        morphed_bg,
-                        cur_layouts, t, cur_px, cur_py, cur_pw, cur_ph, cur_fy,
-                        inactive_base_alpha=inactive_opacity,
-                    )
-                    frame_bytes = frame_arr.tobytes()
+                    if use_gpu_render:
+                        bg_t = bd_a.render_bg_gpu(t, cycle_secs, apply_overlay=False)
+                        morphed_t = _render_layout_transition_gpu(bg_t, bd_a, bd_b, alpha)
+                        frame_t = composite_lyrics_gpu(
+                            morphed_t,
+                            cur_layouts, t, cur_px, cur_py, cur_pw, cur_ph, cur_fy,
+                            inactive_base_alpha=inactive_opacity,
+                        )
+                        frame_bytes = frame_t.byte().cpu().numpy().tobytes()
+                    else:
+                        bg_only_arr = bd_a.render_bg_arr(t, cycle_secs, apply_overlay=False)
+                        morphed_bg = _render_layout_transition(bg_only_arr, bd_a, bd_b, alpha)
+                        frame_arr = composite_lyrics_arr(
+                            morphed_bg,
+                            cur_layouts, t, cur_px, cur_py, cur_pw, cur_ph, cur_fy,
+                            inactive_base_alpha=inactive_opacity,
+                        )
+                        frame_bytes = frame_arr.tobytes()
                 else:
                     slot_layouts = layouts_by_w[pw_a]
                     if use_gpu_render:

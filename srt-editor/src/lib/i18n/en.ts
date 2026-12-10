@@ -300,7 +300,7 @@ export const en = {
   "projects.importHint": "Open a project file someone shared with you",
 
   "about.title": "About",
-  "about.tagline": "Generate, edit and translate subtitles.",
+  "about.tagline": "Forced-align subtitles, clip sermon audio, and render ambient videos.",
   "about.version": "App version",
   "about.bundle": "Bundle version",
   "about.identifier": "Identifier",
