@@ -560,7 +560,7 @@ def generate_procedural_palette(step_idx: int, seed_h: float, rng: random.Random
 
 def resolve_theme(theme_name: str, photo_path: Path) -> dict:
     parts = [p.strip() for p in theme_name.split(",") if p.strip()]
-    if "procedural" in parts or "unlimited" in parts:
+    if "procedural" in parts or "unlimited" in parts or parts == ["auto"]:
         rng = random.Random()
         seed_h = rng.random()
         palettes = [generate_procedural_palette(i, seed_h, rng) for i in range(64)]
@@ -1497,6 +1497,8 @@ def composite_lyrics_gpu(
                 rgb = rgb.clone()
                 alp = alp.clone()
                 xs = torch.arange(rgb.shape[1], device=dev, dtype=torch.float32)
+                cue_taper = 1.0 if sweep_pct <= 0.62 else max(0.0, (1.0 - sweep_pct) / 0.38)
+                cue_taper = (cue_taper * cue_taper * (3.0 - 2.0 * cue_taper)) ** 1.4
                 for ry0, ry1, bx0, bx1, ws, we in bands:
                     if bx1 <= bx0 or ry1 <= ry0:
                         continue
@@ -1516,8 +1518,8 @@ def composite_lyrics_gpu(
                     if lsweep >= 1.0:
                         alp[ry0:ry1, :, :] = (alp[ry0:ry1, :, :] * mul.view(1, -1, 1)).clamp(0.0, 1.0)
                         continue
-                    taper = 1.0 if lsweep <= 0.78 else max(0.0, (1.0 - lsweep) / 0.22)
-                    taper = taper * taper * (3.0 - 2.0 * taper)
+                    taper = 1.0 if lsweep <= 0.72 else max(0.0, (1.0 - lsweep) / 0.28)
+                    taper = taper * taper * (3.0 - 2.0 * taper) * cue_taper
                     wave_env = torch.exp(-((pos - lsweep) / 0.11) ** 2) * taper
                     mul = mul * (1.0 + 0.24 * wave_env)
                     alp[ry0:ry1, :, :] = (alp[ry0:ry1, :, :] * mul.view(1, -1, 1)).clamp(0.0, 1.0)
@@ -1607,6 +1609,8 @@ def composite_lyrics_arr(
                 rgb = rgb.copy()
                 alp = alp.copy()
                 xs = np.arange(lay.active_rgb.shape[1], dtype=np.float32)
+                cue_taper = 1.0 if sweep_pct <= 0.62 else max(0.0, (1.0 - sweep_pct) / 0.38)
+                cue_taper = (cue_taper * cue_taper * (3.0 - 2.0 * cue_taper)) ** 1.4
                 for ry0, ry1, bx0, bx1, ws, we in bands:
                     if bx1 <= bx0 or ry1 <= ry0:
                         continue
@@ -1626,8 +1630,8 @@ def composite_lyrics_arr(
                     if lsweep >= 1.0:
                         alp[ry0:ry1, :, :] = np.clip(alp[ry0:ry1, :, :] * mul[None, :, None], 0.0, 1.0)
                         continue
-                    taper = 1.0 if lsweep <= 0.78 else max(0.0, (1.0 - lsweep) / 0.22)
-                    taper = taper * taper * (3.0 - 2.0 * taper)
+                    taper = 1.0 if lsweep <= 0.72 else max(0.0, (1.0 - lsweep) / 0.28)
+                    taper = taper * taper * (3.0 - 2.0 * taper) * cue_taper
                     wave_env = np.exp(-((pos - lsweep) / 0.11) ** 2) * taper
                     mul = mul * (1.0 + 0.24 * wave_env)
                     alp[ry0:ry1, :, :] = np.clip(alp[ry0:ry1, :, :] * mul[None, :, None], 0.0, 1.0)

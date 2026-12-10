@@ -110,12 +110,11 @@ function AspectConfigCard({
   const t = useT();
   const [showColors, setShowColors] = useState(false);
   const [showTextStyle, setShowTextStyle] = useState(false);
-  const isAutoTheme = selectedThemes.length === 1 && selectedThemes[0] === "auto";
-  const isProceduralTheme = selectedThemes.includes("procedural");
+  const isProceduralTheme =
+    selectedThemes.includes("procedural") ||
+    (selectedThemes.length === 1 && selectedThemes[0] === "auto");
   const allThemesSelected =
-    !isAutoTheme &&
-    !isProceduralTheme &&
-    ALL_THEME_IDS.every((id) => selectedThemes.includes(id));
+    !isProceduralTheme && ALL_THEME_IDS.every((id) => selectedThemes.includes(id));
 
   return (
     <div className="ambient-subcard">
@@ -170,13 +169,7 @@ function AspectConfigCard({
               setShowTextStyle(false);
             }}
           >
-            เลือกสี (
-            {isAutoTheme
-              ? "auto"
-              : isProceduralTheme
-                ? "สุ่มอิสระไม่ซ้ำ"
-                : `${selectedThemes.length} สี`}
-            )
+            เลือกสี ({isProceduralTheme ? "สุ่มอิสระไม่ซ้ำ" : `${selectedThemes.length} สี`})
           </button>
           <button
             type="button"
@@ -207,14 +200,6 @@ function AspectConfigCard({
                 <button
                   type="button"
                   disabled={disabled}
-                  className={isAutoTheme ? "primary" : ""}
-                  onClick={() => onChangeThemes(["auto"])}
-                >
-                  ดูดสีจากรูป (auto)
-                </button>
-                <button
-                  type="button"
-                  disabled={disabled}
                   className={allThemesSelected ? "primary" : ""}
                   onClick={() => onChangeThemes([...ALL_THEME_IDS])}
                 >
@@ -224,8 +209,7 @@ function AspectConfigCard({
             </div>
             <div className="ambient-theme-grid">
               {ALL_THEME_IDS.map((id) => {
-                const checked =
-                  !isAutoTheme && !isProceduralTheme && selectedThemes.includes(id);
+                const checked = !isProceduralTheme && selectedThemes.includes(id);
                 return (
                   <label key={id} className="ambient-check-item">
                     <input
@@ -233,11 +217,11 @@ function AspectConfigCard({
                       checked={checked}
                       disabled={disabled}
                       onChange={() => {
-                        const base = isAutoTheme ? [] : selectedThemes;
+                        const base = isProceduralTheme ? [] : selectedThemes;
                         const next = base.includes(id)
                           ? base.filter((x) => x !== id)
                           : [...base, id];
-                        onChangeThemes(next.length > 0 ? next : ["auto"]);
+                        onChangeThemes(next.length > 0 ? next : ["procedural"]);
                       }}
                     />
                     <span

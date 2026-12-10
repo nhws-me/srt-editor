@@ -40,7 +40,6 @@ import {
   type AlignmentSettings,
 } from "../lib/align/types";
 import {
-  ALL_THEME_IDS,
   DEFAULT_LONG_STYLE,
   DEFAULT_SHORT_STYLE,
   type AmbientFontId,
@@ -450,9 +449,9 @@ export const useAppStore = create<AppState>((set) => ({
   videoLayouts16x9: ["blend", "card-left", "card-right"],
   videoLayouts1x1: ["blend", "card-top", "mini-top"],
   videoLayouts9x16: ["blend", "card-top", "mini-top"],
-  videoThemes16x9: [...ALL_THEME_IDS],
-  videoThemes1x1: [...ALL_THEME_IDS],
-  videoThemes9x16: [...ALL_THEME_IDS],
+  videoThemes16x9: ["procedural"],
+  videoThemes1x1: ["procedural"],
+  videoThemes9x16: ["procedural"],
   videoStyle16x9: DEFAULT_LONG_STYLE,
   videoStyle1x1: DEFAULT_SHORT_STYLE,
   videoStyle9x16: DEFAULT_SHORT_STYLE,
