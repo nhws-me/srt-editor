@@ -1,13 +1,30 @@
 use crate::audio;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(900);
+static ALIGN_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+pub fn cancel_alignment() {
+    ALIGN_CANCELLED.store(true, Ordering::SeqCst);
+}
+
+async fn wait_for_alignment_cancel() {
+    loop {
+        if ALIGN_CANCELLED.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -193,6 +210,7 @@ pub async fn align_whisper_local(
     language: String,
     initial_prompt: Option<String>,
 ) -> Result<WhisperOutput, String> {
+    ALIGN_CANCELLED.store(false, Ordering::SeqCst);
     let py = if python_path.trim().is_empty() {
         "python".to_string()
     } else {
@@ -202,6 +220,9 @@ pub async fn align_whisper_local(
     tokio::task::spawn_blocking(move || {
         let _ = app.emit("align-progress", "Extracting 16 kHz mono audio…");
         let (_guard, wav_path, probed_dur) = extract_wav_16k(&media_path)?;
+        if ALIGN_CANCELLED.load(Ordering::SeqCst) {
+            return Err("Stopped by user".to_string());
+        }
         let wav_str = wav_path
             .to_str()
             .ok_or_else(|| "invalid temp wav path".to_string())?
@@ -300,9 +321,18 @@ print(json.dumps({
             .spawn()
             .map_err(|e| format!("cannot launch {py}: {e}"))?;
 
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "faster-whisper stdout was not captured".to_string())?;
+        let stdout_handle = thread::spawn(move || {
+            let mut output = Vec::new();
+            let _ = BufReader::new(stdout).read_to_end(&mut output);
+            output
+        });
         let stderr_handle = child.stderr.take().map(|err| {
             let app_clone = app.clone();
-            std::thread::spawn(move || {
+            thread::spawn(move || {
                 let mut err_lines = Vec::new();
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
                     let trimmed = line.trim().to_string();
@@ -315,14 +345,34 @@ print(json.dumps({
             })
         });
 
-        let out = child
-            .wait_with_output()
-            .map_err(|e| format!("faster-whisper process failed: {e}"))?;
+        let status = loop {
+            if ALIGN_CANCELLED.load(Ordering::SeqCst) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_handle.join();
+                let _ = stderr_handle.and_then(|handle| handle.join().ok());
+                return Err("Stopped by user".to_string());
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => thread::sleep(Duration::from_millis(100)),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_handle.join();
+                    let _ = stderr_handle.and_then(|handle| handle.join().ok());
+                    return Err(format!("faster-whisper process failed: {e}"));
+                }
+            }
+        };
+        let stdout = stdout_handle
+            .join()
+            .map_err(|_| "faster-whisper output reader failed".to_string())?;
         let stderr_lines = stderr_handle
             .and_then(|h| h.join().ok())
             .unwrap_or_default();
 
-        if !out.status.success() {
+        if !status.success() {
             let err_tail = stderr_lines
                 .into_iter()
                 .rev()
@@ -335,7 +385,7 @@ print(json.dumps({
             return Err(format!("faster-whisper exited with error:\n{err_tail}"));
         }
 
-        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stdout = String::from_utf8_lossy(&stdout);
         let mut parsed: WhisperOutput = serde_json::from_str(stdout.trim())
             .map_err(|e| format!("invalid JSON from faster-whisper: {e}"))?;
         if parsed.duration_sec <= 0.0 {
@@ -355,11 +405,15 @@ pub async fn align_whisper_http(
     model: String,
     language: String,
 ) -> Result<WhisperOutput, String> {
+    ALIGN_CANCELLED.store(false, Ordering::SeqCst);
     let _ = app.emit("align-progress", "Extracting 16 kHz mono audio…");
     let (guard, wav_path, probed_dur) =
         tokio::task::spawn_blocking(move || extract_wav_16k(&media_path))
             .await
             .map_err(|e| format!("audio extract task failed: {e}"))??;
+    if ALIGN_CANCELLED.load(Ordering::SeqCst) {
+        return Err("Stopped by user".to_string());
+    }
 
     let wav_bytes = std::fs::read(&wav_path)
         .map_err(|e| format!("cannot read temp wav {}: {e}", wav_path.display()))?;
@@ -390,18 +444,22 @@ pub async fn align_whisper_http(
         .build()
         .map_err(|e| format!("cannot create HTTP client: {e}"))?;
 
-    let response = client
-        .post(&url)
-        .multipart(form)
-        .send()
-        .await
-        .map_err(|e| format!("Whisper endpoint request failed: {e}"))?;
+    let response = tokio::select! {
+        biased;
+        _ = wait_for_alignment_cancel() => return Err("Stopped by user".to_string()),
+        response = client.post(&url).multipart(form).send() => {
+            response.map_err(|e| format!("Whisper endpoint request failed: {e}"))?
+        }
+    };
 
     let status = response.status();
-    let body = response
-        .text()
-        .await
-        .map_err(|e| format!("cannot read Whisper endpoint response: {e}"))?;
+    let body = tokio::select! {
+        biased;
+        _ = wait_for_alignment_cancel() => return Err("Stopped by user".to_string()),
+        body = response.text() => {
+            body.map_err(|e| format!("cannot read Whisper endpoint response: {e}"))?
+        }
+    };
 
     if !status.is_success() {
         return Err(format!("Whisper endpoint returned {status}: {body}"));

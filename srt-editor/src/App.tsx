@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Captions, Clock, FileVideo, Redo2, Search, Undo2 } from "lucide-react";
+import {
+  Captions,
+  Clock,
+  FileText,
+  FileVideo,
+  FolderOpen,
+  Redo2,
+  Search,
+  Undo2,
+} from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { DEFAULT_SETTINGS, hydrateSettings, useAppStore } from "./state/store";
@@ -18,8 +27,8 @@ import { ProcessPanel } from "./components/ProcessPanel";
 import { BlockList } from "./components/BlockList";
 import { AlignPanel } from "./components/AlignPanel";
 import { AudioClipsTab } from "./components/AudioClipsTab";
-import { VideoTab } from "./components/VideoTab";
-import { BatchAlignDialog } from "./components/BatchAlignDialog";
+import { VideoTab, VideoTabActions } from "./components/VideoTab";
+import { BatchDialog } from "./components/BatchDialog";
 import { FindReplaceBar } from "./components/FindReplaceBar";
 import { TimingDialog } from "./components/TimingDialog";
 import { Splitter } from "./components/Splitter";
@@ -40,10 +49,9 @@ function App() {
   const showProcessPanel = useAppStore((s) => s.settings.showProcessPanel);
   const mediaHeight = useAppStore((s) => s.settings.mediaHeight);
   const mediaPath = useAppStore((s) => s.mediaPath);
+  const subtitlePath = useAppStore((s) => s.subtitlePath);
   const workspaceTab = useAppStore((s) => s.workspaceTab);
   const setWorkspaceTab = useAppStore((s) => s.setWorkspaceTab);
-  const showBatchAlign = useAppStore((s) => s.showBatchAlign);
-  const setShowBatchAlign = useAppStore((s) => s.setShowBatchAlign);
   const hasBlocks = useAppStore((s) => s.blocks.length > 0);
   // The label of the step either button would apply, so it can say what it undoes.
   const undoLabel = useAppStore(
@@ -57,6 +65,7 @@ function App() {
   const [dragging, setDragging] = useState(false);
   const [showFind, setShowFind] = useState(false);
   const [showTiming, setShowTiming] = useState(false);
+  const [showBatch, setShowBatch] = useState(false);
   const t = useT();
 
   // ⌘F opens find & replace; ⌘Z / ⇧⌘Z (and Ctrl+Y) step the block history.
@@ -204,6 +213,24 @@ function App() {
     if (typeof path === "string") await openPath(path);
   };
 
+  const pickTranscript = async () => {
+    const path = await open({
+      multiple: false,
+      filters: [{ name: "Text transcript", extensions: ["txt"] }],
+    });
+    if (typeof path !== "string") return;
+    try {
+      const content = await readTextFile(path);
+      useAppStore.getState().setAlignTranscript(content);
+      useAppStore.getState().setWorkspaceTab("blocks");
+      appendLog(`Loaded transcript from ${path}`, "ok");
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      appendLog(`Could not read transcript ${path}: ${message}`, "err");
+      toast.err(message);
+    }
+  };
+
   return (
     <div
       className={`app layout-${layout}`}
@@ -230,6 +257,22 @@ function App() {
             <button onClick={pickSrt} title={t("toolbar.openSrtHint")}>
               <Captions size={14} /> {t("toolbar.openSrt")}
             </button>
+            {workspaceTab === "video" && subtitlePath && (
+              <span className="muted step-file" title={subtitlePath}>
+                {subtitlePath.split(/[\\/]/).pop()}
+              </span>
+            )}
+            {workspaceTab === "blocks" && (
+              <>
+                <button onClick={pickTranscript}>
+                  <FileText size={14} /> {t("align.importTxt")}
+                </button>
+                <button onClick={() => setShowBatch(true)}>
+                  <FolderOpen size={14} /> {t("batch.openFolder")}
+                </button>
+              </>
+            )}
+            {workspaceTab === "video" && <VideoTabActions />}
             {workspaceTab === "blocks" && (
               <>
                 <ExportMenu />
@@ -298,11 +341,7 @@ function App() {
             <VideoTab />
           )}
         </div>
-        <BatchAlignDialog
-          open={showBatchAlign}
-          onOpen={() => setShowBatchAlign(true)}
-          onClose={() => setShowBatchAlign(false)}
-        />
+        {showBatch && <BatchDialog onClose={() => setShowBatch(false)} />}
         {showProcessPanel && (
           <>
             <Splitter

@@ -6,6 +6,7 @@ import {
   type UsageInfo,
 } from "../transcribe/client";
 import { offsetSegments, segmentsToBlocks } from "../audio/merge";
+import { formatDuration } from "../srt/time";
 import { providerSpec } from "../translate/providers";
 import {
   addMonthlyUsage,
@@ -109,7 +110,7 @@ export async function generateBlocks(
       cb.progress(i, chunks.length);
       const label = `Chunk ${i + 1}/${chunks.length}`;
       cb.log(
-        `${label}: sending ${chunk.durationSec.toFixed(1)}s of audio to ${spec.label}…`,
+        `${label}: sending ${formatDuration(chunk.durationSec)} of audio to ${spec.label}…`,
         "run",
       );
       const startedAt = Date.now();
@@ -117,7 +118,7 @@ export async function generateBlocks(
         transcription,
         chunk.path,
       );
-      const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+      const elapsed = formatDuration((Date.now() - startedAt) / 1000);
       const costUsd = estimateCostUsd(
         usage.inputTokens,
         usage.outputTokens,
@@ -133,7 +134,7 @@ export async function generateBlocks(
         cb.onChunkUsage?.(usage, costUsd);
       }
       cb.log(
-        `${label}: ${segments.length} segment(s) received in ${elapsed}s`,
+        `${label}: ${segments.length} segment(s) received in ${elapsed}`,
         "ok",
       );
       all.push(...offsetSegments(segments, chunk.startSec));

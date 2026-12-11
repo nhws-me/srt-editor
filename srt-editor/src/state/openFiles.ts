@@ -21,6 +21,7 @@ export async function openPath(path: string): Promise<void> {
       const text = await readTextFile(path);
       const blocks = kind === "vtt" ? parseVtt(text) : parseSrt(text);
       store.setBlocks(blocks);
+      store.setSubtitlePath(path);
       store.appendLog(`Loaded ${blocks.length} block(s) from ${path}`, "ok");
     } catch (e) {
       store.appendLog(

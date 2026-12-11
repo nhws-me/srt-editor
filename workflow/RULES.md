@@ -177,3 +177,9 @@ Never commit a key — pass it via the environment.
 **Date**: 2026-07-25
 **Context**: Undo/redo (T-012) replaced a single `blocksBackup` snapshot. An action that writes `set({blocks})` directly is silently missing from the history, and the user finds out by pressing ⌘Z and watching the wrong thing come back.
 **Rule**: Block-list changes call `edit(state, next, label, coalesce?)` in `src/state/store.ts` — never `set({blocks})`. The label is a `history.*` dictionary key so the buttons can name the step; pass a coalesce key for anything that arrives as a stream (keystrokes, arrow nudges, drags) so one gesture is one undo step. `edit()` drops changes that leave every value where it was, so ops that clamp or no-op need no guard of their own.
+
+## Rule: Enable Tokio macros for production use
+**Added by**: copilot
+**Date**: 2026-12-12
+**Context**: `tokio::select!` compiled in tests because Tokio macros were enabled in dev-dependencies, but production code could not resolve the macro.
+**Rule**: When production code uses Tokio macros such as `tokio::select!`, enable the required features in `[dependencies]`; features declared only in `[dev-dependencies]` do not apply to the library build.

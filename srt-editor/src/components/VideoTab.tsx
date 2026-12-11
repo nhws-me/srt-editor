@@ -33,10 +33,69 @@ import {
   type AmbientFontId,
   type AmbientStyleConfig,
 } from "../lib/ambient/types";
-import { buildBatchPhotoList } from "../lib/ambient/batch";
+import { stripEpisodePrefix } from "../lib/ambient/title";
 import { BatchVideoDialog } from "./BatchVideoDialog";
 
 const PHOTO_EXT = ["jpg", "jpeg", "png", "webp"];
+
+export function VideoTabActions() {
+  const paths = useAppStore((s) => s.videoPhotoPaths);
+  const singlePath = useAppStore((s) => s.videoPhotoPath);
+  const running = useAppStore((s) => s.videoRunning);
+  const showBatchVideo = useAppStore((s) => s.videoBatchDialogOpen);
+  const setVideoField = useAppStore((s) => s.setVideoField);
+  const t = useT();
+  const photos = paths.length > 0 ? paths : singlePath ? [singlePath] : [];
+
+  const pickPhotos = async () => {
+    const picked = await openDialog({
+      multiple: true,
+      filters: [{ name: "Images", extensions: PHOTO_EXT }],
+    });
+    const selected = Array.isArray(picked)
+      ? picked
+      : typeof picked === "string"
+        ? [picked]
+        : [];
+    if (selected.length > 0) {
+      const clean = Array.from(new Set(selected.filter(Boolean)));
+      setVideoField({
+        videoPhotoPaths: clean,
+        videoPhotoPath: clean[0] ?? "",
+      });
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void pickPhotos()}
+        disabled={running}
+        title={t("ambient.pickPhoto")}
+      >
+        <ImageIcon size={14} /> {t("ambient.pickPhoto")}
+      </button>
+      <span className="muted step-file">
+        {photos.length > 1
+          ? `${photos.length} รูป (รูปแรก: ${photos[0].split(/[\\/]/).pop()})`
+          : photos[0]?.split(/[\\/]/).pop() ?? t("ambient.noPhoto")}
+      </span>
+      <button
+        type="button"
+        onClick={() => setVideoField({ videoBatchDialogOpen: true })}
+        disabled={running}
+      >
+        <FolderOpen size={14} /> {t("batchVideo.openBtn")}
+      </button>
+      {showBatchVideo && (
+        <BatchVideoDialog
+          onClose={() => setVideoField({ videoBatchDialogOpen: false })}
+        />
+      )}
+    </>
+  );
+}
 
 const THEME_LABELS: Record<string, string> = {
   amber: "อำพันอบอุ่น",
@@ -332,7 +391,6 @@ function AspectConfigCard({
 
 export function VideoTab() {
   const [showTech, setShowTech] = useState(false);
-  const [showBatchVideo, setShowBatchVideo] = useState(false);
   const [showPhotoList, setShowPhotoList] = useState(false);
   const [photoFilter, setPhotoFilter] = useState("");
   const [completedFiles, setCompletedFiles] = useState<string[]>([]);
@@ -380,13 +438,12 @@ export function VideoTab() {
   const outDir = useAppStore((s) => s.videoOutDir);
   const outName = useAppStore((s) => s.videoOutName);
   const notifySound = useAppStore((s) => s.videoNotifySound);
+  const stripEpisode = useAppStore((s) => s.videoStripEpisodePrefix);
   const fps = useAppStore((s) => s.videoFps);
   const running = useAppStore((s) => s.videoRunning);
   const stopping = useAppStore((s) => s.videoStopping);
   const progress = useAppStore((s) => s.videoProgress);
   const batchItems = useAppStore((s) => s.videoBatchItems);
-  const batchPhotoSingle = useAppStore((s) => s.videoBatchPhotoSingle);
-  const batchPhotoPool = useAppStore((s) => s.videoBatchPhotoPool);
   const setVideoField = useAppStore((s) => s.setVideoField);
 
   const selectedBatch = batchItems.filter((it) => it.selected && it.hasSrt);
@@ -396,9 +453,8 @@ export function VideoTab() {
 
   const effectiveAudio = mediaPath ?? "";
   const hasSubtitles = blocks.length > 0;
-  const hasPhotos = isBatchMode
-    ? Boolean(batchPhotoSingle) || batchPhotoPool.length > 0
-    : effectivePhotos.length > 0;
+  const hasPhotos = effectivePhotos.length > 0;
+  const renderedTitle = stripEpisode ? stripEpisodePrefix(title) : title;
   const missingItems: string[] = [];
   if (!isBatchMode) {
     if (!effectiveAudio) missingItems.push("ยังไม่ได้เลือกไฟล์เสียง");
@@ -469,18 +525,6 @@ export function VideoTab() {
     };
   }, [setVideoField]);
 
-  const pickPhoto = async () => {
-    const picked = await openDialog({
-      multiple: true,
-      filters: [{ name: "Images", extensions: PHOTO_EXT }],
-    });
-    if (Array.isArray(picked) && picked.length > 0) {
-      setPhotos(picked);
-    } else if (typeof picked === "string") {
-      setPhotos([picked]);
-    }
-  };
-
   const pickOutDir = async () => {
     const picked = await openDialog({
       directory: true,
@@ -518,6 +562,16 @@ export function VideoTab() {
   const stopRender = async () => {
     setVideoField({ videoStopping: true, videoStopRequested: true });
     await invoke("cancel_ambient_video").catch(() => {});
+  };
+
+  const openRenderedFile = async (path: string) => {
+    try {
+      await openSystemPath(path);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      appendLog(`Could not open rendered video ${path}: ${message}`, "err");
+      toast.err(message);
+    }
   };
 
   const renderVideo = async () => {
@@ -587,7 +641,8 @@ export function VideoTab() {
           if (useAppStore.getState().videoStopRequested) break;
           const cur = selectedBatch[i];
           const stem = fileStem(cur.path);
-          const chosenPhoto = buildBatchPhotoList(batchPhotoSingle, batchPhotoPool);
+          const chosenPhoto = effectivePhotos.join("|");
+          const batchTitle = stripEpisode ? stripEpisodePrefix(stem) : stem;
           activeBatchLabel = `[${i + 1}/${selectedBatch.length}] ${cur.name}`;
           setVideoField({
             videoProgress: { pct: 0, label: activeBatchLabel },
@@ -604,7 +659,7 @@ export function VideoTab() {
               outName: stem,
               jobs,
               fontFamily: font,
-              title: stem,
+              title: batchTitle,
               speaker,
               fps,
               cycleSecs,
@@ -657,7 +712,7 @@ export function VideoTab() {
           outName: outName || fileStem(effectiveAudio),
           jobs,
           fontFamily: font,
-          title,
+          title: renderedTitle,
           speaker,
           fps,
           cycleSecs,
@@ -699,41 +754,6 @@ export function VideoTab() {
 
   return (
     <div className="video-tab">
-      <div className="video-topbar">
-        <div className="video-topbar-files">
-          <button
-            type="button"
-            className={!hasPhotos ? "needs-input" : ""}
-            onClick={pickPhoto}
-            disabled={running}
-            title="เลือกรูปภาพได้หลายไฟล์พร้อมกัน"
-          >
-            <ImageIcon size={14} /> {t("ambient.pickPhoto")}
-          </button>
-          <span className={`muted step-file ${!hasPhotos ? "missing-text" : ""}`}>
-            {effectivePhotos.length > 1
-              ? `${effectivePhotos.length} รูป (รูปแรก: ${effectivePhotos[0].split(/[\\/]/).pop()})`
-              : effectivePhotos.length === 1
-                ? effectivePhotos[0].split(/[\\/]/).pop()
-                : t("ambient.noPhoto")}
-          </span>
-
-          <button
-            type="button"
-            onClick={() => setShowBatchVideo(true)}
-            disabled={running}
-          >
-            <FolderOpen size={14} /> {t("batchVideo.openBtn")}
-          </button>
-        </div>
-
-        <div className="video-topbar-right">
-          <span className="muted" style={{ fontSize: 11 }}>
-            {t("ambient.dropHint")}
-          </span>
-        </div>
-      </div>
-
       {missingItems.length > 0 && (
         <div className="video-missing-banner" role="status">
           <span>⚠️ ยังขาดข้อมูล: {missingItems.join(" • ")}</span>
@@ -841,7 +861,7 @@ export function VideoTab() {
           <button
             type="button"
             disabled={running}
-            onClick={() => setShowBatchVideo(true)}
+            onClick={() => setVideoField({ videoBatchDialogOpen: true })}
           >
             {t("batchVideo.editQueue")}
           </button>
@@ -851,8 +871,6 @@ export function VideoTab() {
             onClick={() =>
               setVideoField({
                 videoBatchItems: [],
-                videoBatchPhotoSingle: "",
-                videoBatchPhotoPool: [],
               })
             }
           >
@@ -1052,6 +1070,17 @@ export function VideoTab() {
               placeholder={t("ambient.titleField")}
               disabled={running}
             />
+            <label className="ambient-check-item">
+              <input
+                type="checkbox"
+                checked={stripEpisode}
+                disabled={running}
+                onChange={(e) =>
+                  setVideoField({ videoStripEpisodePrefix: e.target.checked })
+                }
+              />
+              <span>{t("ambient.stripEpisodePrefix")}</span>
+            </label>
             <input
               type="text"
               value={speaker}
@@ -1221,10 +1250,6 @@ export function VideoTab() {
         </div>
       </div>
 
-      {showBatchVideo && (
-        <BatchVideoDialog onClose={() => setShowBatchVideo(false)} />
-      )}
-
       {completedFiles.length > 0 && (
         <div className="modal-backdrop" onClick={() => setCompletedFiles([])}>
           <div className="modal modal-narrow" onClick={(e) => e.stopPropagation()}>
@@ -1255,7 +1280,7 @@ export function VideoTab() {
                   <button
                     type="button"
                     className="primary"
-                    onClick={() => void openSystemPath(file)}
+                    onClick={() => void openRenderedFile(file)}
                   >
                     ▶ เปิดดูไฟล์
                   </button>

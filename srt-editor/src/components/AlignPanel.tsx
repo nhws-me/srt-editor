@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   CheckCircle2,
@@ -7,37 +6,39 @@ import {
   ChevronRight,
   FileText,
   FolderOpen,
+  KeyRound,
   Loader2,
   Play,
-  Sparkles,
+  Square,
   XCircle,
 } from "lucide-react";
 import { useAppStore } from "../state/store";
 import { useT } from "../state/useT";
 import { toast } from "../state/toasts";
-import { readTextFile, saveTextFile } from "../lib/audio/tauri";
+import { saveTextFile } from "../lib/audio/tauri";
 import { blocksToSrt } from "../lib/srt/generate";
 import { parseTranscriptLines } from "../lib/align/align";
 import {
   applyGlossaryReplacements,
   parseGlossary,
 } from "../lib/align/glossary";
-import { checkFasterWhisper } from "../lib/align/client";
+import { cancelAlignment, checkFasterWhisper } from "../lib/align/client";
 import { playAlignNotificationSound } from "../lib/align/notify";
 import {
   GPU_PROFILES,
   matchGpuProfile,
-  THAI_DHAMMA_PRESET,
   type AlignBackend,
   type AlignmentSettings,
 } from "../lib/align/types";
 import { runForcedAlignment } from "../lib/pipeline/align";
+import { generateBlocks } from "../lib/pipeline/generate";
 
 export function AlignPanel() {
   const mediaPath = useAppStore((s) => s.mediaPath);
   const settings = useAppStore((s) => s.settings);
   const saveSettings = useAppStore((s) => s.saveSettings);
   const setBlocks = useAppStore((s) => s.setBlocks);
+  const setSubtitlePath = useAppStore((s) => s.setSubtitlePath);
   const setGenerating = useAppStore((s) => s.setGenerating);
   const appendLog = useAppStore((s) => s.appendLog);
   const transcript = useAppStore((s) => s.alignTranscript);
@@ -49,10 +50,11 @@ export function AlignPanel() {
   const t = useT();
 
   const [expanded, setExpanded] = useState(true);
-  const setShowBatchAlign = useAppStore((s) => s.setShowBatchAlign);
   const [showGlossary, setShowGlossary] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [savedSrtModalPath, setSavedSrtModalPath] = useState<string | null>(null);
+  const [activeRun, setActiveRun] = useState<"align" | "api" | null>(null);
+  const apiStopRef = useRef(false);
   const [alignSettings, setAlignSettings] = useState<AlignmentSettings>(
     settings.alignment,
   );
@@ -77,11 +79,6 @@ export function AlignPanel() {
     toast.ok(t("align.glossaryApplied"));
   };
 
-  const applyThaiDhammaPreset = () => {
-    setAlignSettings((prev) => ({ ...prev, ...THAI_DHAMMA_PRESET }));
-    toast.ok(t("align.presetApplied"));
-  };
-
   const selectGpuProfile = (profileId: string) => {
     const p = GPU_PROFILES.find((x) => x.id === profileId);
     if (!p) return;
@@ -90,22 +87,6 @@ export function AlignPanel() {
       computeType: p.computeType,
       batchSize: p.batchSize,
     });
-  };
-
-  const importTxt = async () => {
-    const picked = await openDialog({
-      multiple: false,
-      filters: [{ name: "Text transcript", extensions: ["txt"] }],
-    });
-    if (typeof picked !== "string") return;
-    try {
-      const content = await readTextFile(picked);
-      setTranscript(content);
-      setExpanded(true);
-      appendLog(`Loaded transcript from ${picked}`, "ok");
-    } catch (e) {
-      toast.err(e instanceof Error ? e.message : String(e));
-    }
   };
 
   const checkEnv = async () => {
@@ -141,6 +122,7 @@ export function AlignPanel() {
 
   const runAlign = async () => {
     if (!mediaPath || running || linesCount === 0) return;
+    setActiveRun("align");
     setRunning(true);
     setGenerating(true);
     setProgress({ pct: 0, label: "กำลังเริ่มต้น…" });
@@ -159,6 +141,7 @@ export function AlignPanel() {
       const autoSrtPath = mediaPath.replace(/\.[^.\\/]+$/, "") + ".srt";
       try {
         await saveTextFile(autoSrtPath, blocksToSrt(blocks));
+        setSubtitlePath(autoSrtPath);
         appendLog(`Auto-saved ${autoSrtPath} (${blocks.length} blocks)`, "ok");
         setSavedSrtModalPath(autoSrtPath);
       } catch (saveErr) {
@@ -171,12 +154,84 @@ export function AlignPanel() {
       toast.ok(t("toast.alignDone", { count: blocks.length }));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      appendLog(`Alignment failed: ${msg}`, "err");
-      toast.err(t("toast.alignFailed", { error: msg }));
+      if (msg.includes("Stopped by user")) {
+        appendLog(t("align.stopped"), "info");
+      } else {
+        appendLog(`Alignment failed: ${msg}`, "err");
+        toast.err(t("toast.alignFailed", { error: msg }));
+      }
     } finally {
+      setActiveRun(null);
       setRunning(false);
       setGenerating(false);
       setProgress(null);
+    }
+  };
+
+  const runApiTranscription = async () => {
+    if (!mediaPath || running) return;
+    apiStopRef.current = false;
+    setActiveRun("api");
+    setRunning(true);
+    setGenerating(true);
+    setProgress({ pct: 0, label: t("align.transcribing") });
+    try {
+      const blocks = await generateBlocks(mediaPath, settings, {
+        log: appendLog,
+        progress: (done, total) =>
+          setProgress({
+            pct: total > 0 ? Math.round((done / total) * 100) : 0,
+            label: `${t("align.transcribing")} ${done}/${total}`,
+          }),
+        shouldStop: () => apiStopRef.current,
+      });
+      if (apiStopRef.current) {
+        appendLog(t("align.stopped"), "info");
+        return;
+      }
+      setBlocks(blocks);
+      const autoSrtPath = mediaPath.replace(/\.[^.\\/]+$/, "") + ".srt";
+      try {
+        await saveTextFile(autoSrtPath, blocksToSrt(blocks));
+        setSubtitlePath(autoSrtPath);
+        appendLog(`Auto-saved ${autoSrtPath} (${blocks.length} blocks)`, "ok");
+        setSavedSrtModalPath(autoSrtPath);
+      } catch (saveErr) {
+        const saveMsg =
+          saveErr instanceof Error ? saveErr.message : String(saveErr);
+        appendLog(`Auto-save .srt failed: ${saveMsg}`, "err");
+      }
+      toast.ok(t("toast.alignDone", { count: blocks.length }));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (apiStopRef.current || msg.includes("Stopped by user")) {
+        appendLog(t("align.stopped"), "info");
+      } else {
+        appendLog(`API transcription failed: ${msg}`, "err");
+        toast.err(t("toast.transcribeFailed", { error: msg }));
+      }
+    } finally {
+      setActiveRun(null);
+      setRunning(false);
+      setGenerating(false);
+      setProgress(null);
+    }
+  };
+
+  const stopRun = async () => {
+    if (activeRun === "api") {
+      apiStopRef.current = true;
+      appendLog(t("align.stopRequested"), "info");
+      return;
+    }
+    if (activeRun === "align") {
+      try {
+        await cancelAlignment();
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        appendLog(`Could not stop alignment: ${message}`, "err");
+        toast.err(message);
+      }
     }
   };
 
@@ -196,26 +251,6 @@ export function AlignPanel() {
           </span>
         </button>
 
-        <div className="align-head-actions">
-          <button
-            type="button"
-            onClick={applyThaiDhammaPreset}
-            disabled={running}
-            title={t("align.presetHint")}
-          >
-            <Sparkles size={13} /> {t("align.presetBtn")}
-          </button>
-          <button type="button" onClick={importTxt} disabled={running}>
-            <FileText size={13} /> {t("align.importTxt")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowBatchAlign(true)}
-            disabled={running}
-          >
-            <FolderOpen size={13} /> {t("batchAlign.openBtn")}
-          </button>
-        </div>
       </div>
 
       {expanded && (
@@ -290,24 +325,6 @@ export function AlignPanel() {
               />
               {t("align.notifySound")}
             </label>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
-              <span>จบประโยค:</span>
-              <select
-                value={(alignSettings.extendToNext ?? true) ? "extend" : "speech"}
-                onChange={(e) => {
-                  const next = {
-                    ...alignSettings,
-                    extendToNext: e.target.value === "extend",
-                  };
-                  setAlignSettings(next);
-                  void saveSettings({ ...settings, alignment: next });
-                }}
-                disabled={running}
-              >
-                <option value="extend">ปรับให้ชนท่อนถัดไป (-0.1 วิ)</option>
-                <option value="speech">ตัดที่เสียงสุดท้าย (ไม่ยืดชน)</option>
-              </select>
-            </label>
             <button
               type="button"
               onClick={() => setShowGlossary((v) => !v)}
@@ -343,18 +360,47 @@ export function AlignPanel() {
             <span className="spacer" />
             <button
               type="button"
-              className="primary"
-              onClick={runAlign}
-              disabled={!mediaPath || running || linesCount === 0}
+              className={activeRun === "align" ? "danger" : "primary"}
+              onClick={activeRun === "align" ? stopRun : runAlign}
+              disabled={
+                activeRun === "api" ||
+                (!mediaPath && activeRun !== "align") ||
+                (activeRun !== "align" && linesCount === 0)
+              }
             >
-              {running ? (
+              {activeRun === "align" ? (
+                <Square size={13} />
+              ) : running ? (
                 <Loader2 size={14} className="spin" />
               ) : (
                 <Play size={14} />
               )}
-              {running
-                ? `${t("align.running")} ${progress ? `${progress.pct}%` : ""}`
-                : t("align.run")}
+              {activeRun === "align"
+                ? t("toolbar.stop")
+                : running
+                  ? `${t("align.running")} ${progress ? `${progress.pct}%` : ""}`
+                  : t("align.run")}
+            </button>
+            <button
+              type="button"
+              className={activeRun === "api" ? "danger" : "primary"}
+              onClick={activeRun === "api" ? stopRun : runApiTranscription}
+              disabled={
+                activeRun === "align" ||
+                (!mediaPath && activeRun !== "api")
+              }
+              title={t("align.transcribeApi")}
+            >
+              {activeRun === "api" ? (
+                <Square size={13} />
+              ) : running ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                <KeyRound size={14} />
+              )}
+              {activeRun === "api"
+                ? t("toolbar.stop")
+                : t("align.transcribeApi")}
             </button>
           </div>
 
@@ -484,7 +530,7 @@ export function AlignPanel() {
           <div className="modal modal-narrow" onClick={(e) => e.stopPropagation()}>
             <h2>
               <CheckCircle2 size={18} style={{ color: "var(--ok)" }} />{" "}
-              บันทึกจับคู่บทพูดกับเสียงเสร็จแล้ว!
+              {t("align.completedTitle")}
             </h2>
             <div
               style={{
@@ -500,11 +546,11 @@ export function AlignPanel() {
               }}
             >
               <div>
-                <strong>ชื่อไฟล์:</strong>{" "}
+                <strong>{t("align.fileLabel")}</strong>{" "}
                 {savedSrtModalPath.split(/[\\/]/).pop()}
               </div>
               <div className="muted" style={{ wordBreak: "break-all" }}>
-                <strong>ในโฟลเดอร์:</strong>{" "}
+                <strong>{t("align.folderLabel")}</strong>{" "}
                 {savedSrtModalPath.replace(/[\\/][^\\/]+$/, "")}
               </div>
             </div>
@@ -513,7 +559,7 @@ export function AlignPanel() {
                 type="button"
                 onClick={() => void revealItemInDir(savedSrtModalPath)}
               >
-                <FolderOpen size={14} /> เปิดโฟลเดอร์
+                <FolderOpen size={14} /> {t("align.openFolder")}
               </button>
               <span className="spacer" />
               <button

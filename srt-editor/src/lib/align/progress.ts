@@ -1,6 +1,18 @@
+import { formatDuration } from "../srt/time";
+
 export interface PercentProgress {
   pct: number;
   label: string;
+}
+
+export function humanizeAlignProgressLine(line: string): string {
+  return line
+    .replace(/duration\s+(\d+(?:\.\d+)?)s/i, (_match, value: string) =>
+      `duration ${formatDuration(Number(value))}`,
+    )
+    .replace(/Aligned up to\s+(\d+(?:\.\d+)?)s/i, (_match, value: string) =>
+      `Aligned up to ${formatDuration(Number(value))}`,
+    );
 }
 
 /**
@@ -14,9 +26,15 @@ export function parseAlignProgressLine(
   const durMatch = /duration\s+(\d+(?:\.\d+)?)s/i.exec(line);
   if (durMatch) {
     const durationSec = Number(durMatch[1]) || prevDurationSec;
+    const language = /Detected language:\s*([^\s(]+)/i.exec(line)?.[1];
     return {
       durationSec,
-      progress: { pct: 5, label: line },
+      progress: {
+        pct: 5,
+        label: language
+          ? `${language} · ${formatDuration(durationSec)}`
+          : formatDuration(durationSec),
+      },
     };
   }
 
@@ -28,7 +46,7 @@ export function parseAlignProgressLine(
       durationSec: prevDurationSec,
       progress: {
         pct,
-        label: `${cur.toFixed(0)}s / ${prevDurationSec.toFixed(0)}s`,
+        label: `${formatDuration(cur)} / ${formatDuration(prevDurationSec)}`,
       },
     };
   }

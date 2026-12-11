@@ -11,6 +11,10 @@ export async function checkFasterWhisper(
   return invoke<WhisperCheckResult>("check_faster_whisper", { pythonPath });
 }
 
+export async function cancelAlignment(): Promise<void> {
+  await invoke("cancel_alignment");
+}
+
 export async function alignWhisperLocal(
   mediaPath: string,
   settings: AlignmentSettings,

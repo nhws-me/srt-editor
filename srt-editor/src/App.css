@@ -2362,23 +2362,33 @@ input[type="checkbox"] {
   accent-color: var(--accent);
 }
 
-.video-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-raised);
-  flex-wrap: wrap;
-}
-
-.video-topbar-files,
-.video-topbar-right {
+.batch-video-photo-summary {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+}
+
+.batch-video-photo-summary .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-video-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.batch-video-list {
+  max-height: min(42vh, 360px);
 }
 
 .video-columns {
@@ -2509,31 +2519,46 @@ button.needs-input {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-.toolbar-select {
+.toolbar-picker-group {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 6px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-raised);
-  color: var(--text);
   margin-bottom: 8px;
 }
 
-.toolbar-select select {
-  background: transparent;
-  color: var(--text);
-  border: none;
-  font: inherit;
-  font-size: 12px;
-  outline: none;
-  cursor: pointer;
+.toolbar-picker {
+  position: relative;
 }
 
-.toolbar-select select option {
+.toolbar-picker-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  max-height: min(60vh, 360px);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
   background: var(--bg-panel);
-  color: var(--text);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.toolbar-picker-option {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  border-color: transparent;
+  background: transparent;
+}
+
+.toolbar-picker-option:hover,
+.toolbar-picker-option.selected {
+  background: var(--accent-soft);
+  color: var(--fg);
 }
 
 /* Sermon-Transcriber style Tab 2 */

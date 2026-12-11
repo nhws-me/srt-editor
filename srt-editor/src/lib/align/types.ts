@@ -47,19 +47,6 @@ export function matchGpuProfile(s: AlignmentSettings): string {
   return "gpu16";
 }
 
-export const THAI_DHAMMA_PRESET: Partial<AlignmentSettings> = {
-  backend: "faster-whisper",
-  model: "large-v3",
-  device: "cuda",
-  computeType: "float16",
-  batchSize: 1,
-  language: "th",
-  maxCharsPerCue: 70,
-  glossary: "",
-  notifySound: true,
-  extendToNext: true,
-};
-
 export const DEFAULT_ALIGNMENT: AlignmentSettings = {
   backend: "faster-whisper",
   pythonPath: "python",

@@ -1,12 +1,9 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
-  AudioWaveform,
-  Columns2,
   Film,
   Info,
   Palette,
   PanelRight,
-  PanelTop,
   Scissors,
   Settings as SettingsIcon,
   Subtitles,
@@ -34,6 +31,26 @@ export function Toolbar() {
   const t = useT();
   const [showSettings, setShowSettings] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
+  const [openPicker, setOpenPicker] = useState<"theme" | "font" | null>(null);
+  const pickerGroupRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openPicker) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!pickerGroupRef.current?.contains(event.target as Node)) {
+        setOpenPicker(null);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenPicker(null);
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [openPicker]);
 
   return (
     <header className="toolbar toolbar-with-tabs">
@@ -71,14 +88,6 @@ export function Toolbar() {
       </nav>
       <span className="spacer" />
       <button
-        className={store.settings.showWaveform ? "icon-only active-toggle" : "icon-only"}
-        title={t("toolbar.toggleWaveformHint")}
-        aria-label={t("toolbar.toggleWaveformHint")}
-        onClick={() => store.setShowWaveform(!store.settings.showWaveform)}
-      >
-        <AudioWaveform size={14} />
-      </button>
-      <button
         className={store.settings.showProcessPanel ? "icon-only active-toggle" : "icon-only"}
         title={t("toolbar.toggleProcessHint")}
         aria-label={t("toolbar.toggleProcessHint")}
@@ -86,52 +95,76 @@ export function Toolbar() {
       >
         <PanelRight size={14} />
       </button>
-      <button
-        className="icon-only"
-        title={t("toolbar.layoutHint")}
-        aria-label={t("toolbar.layoutHint")}
-        onClick={() =>
-          store.setLayout(store.settings.layout === "top" ? "side" : "top")
-        }
-      >
-        {store.settings.layout === "top" ? (
-          <PanelTop size={14} />
-        ) : (
-          <Columns2 size={14} />
-        )}
-      </button>
-      <label className="toolbar-select" title="เปลี่ยนธีมสี">
-        <Palette size={13} />
-        <select
-          aria-label="ธีมสี"
-          value={
-            THEME_PRESETS.some((p) => p.id === store.settings.theme)
-              ? store.settings.theme
-              : "dhamma"
-          }
-          onChange={(e) => store.setTheme(e.target.value as ThemeMode)}
-        >
-          {THEME_PRESETS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="toolbar-select" title="เปลี่ยนฟอนต์โปรแกรม">
-        <Type size={13} />
-        <select
-          aria-label="ฟอนต์"
-          value={store.settings.uiFont}
-          onChange={(e) => store.setUiFont(e.target.value as UiFontId)}
-        >
-          {UI_FONT_PRESETS.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="toolbar-picker-group" ref={pickerGroupRef}>
+        <div className="toolbar-picker">
+          <button
+            type="button"
+            className={openPicker === "theme" ? "icon-only active-toggle" : "icon-only"}
+            title={t("toolbar.themePicker")}
+            aria-label={t("toolbar.themePicker")}
+            aria-haspopup="menu"
+            aria-expanded={openPicker === "theme"}
+            onClick={() =>
+              setOpenPicker((current) => (current === "theme" ? null : "theme"))
+            }
+          >
+            <Palette size={15} />
+          </button>
+          {openPicker === "theme" && (
+            <div className="toolbar-picker-menu" role="menu" aria-label={t("toolbar.themePicker")}>
+              {THEME_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={store.settings.theme === preset.id}
+                  className={store.settings.theme === preset.id ? "toolbar-picker-option selected" : "toolbar-picker-option"}
+                  onClick={() => {
+                    store.setTheme(preset.id as ThemeMode);
+                    setOpenPicker(null);
+                  }}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="toolbar-picker">
+          <button
+            type="button"
+            className={openPicker === "font" ? "icon-only active-toggle" : "icon-only"}
+            title={t("toolbar.fontPicker")}
+            aria-label={t("toolbar.fontPicker")}
+            aria-haspopup="menu"
+            aria-expanded={openPicker === "font"}
+            onClick={() =>
+              setOpenPicker((current) => (current === "font" ? null : "font"))
+            }
+          >
+            <Type size={15} />
+          </button>
+          {openPicker === "font" && (
+            <div className="toolbar-picker-menu" role="menu" aria-label={t("toolbar.fontPicker")}>
+              {UI_FONT_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={store.settings.uiFont === preset.id}
+                  className={store.settings.uiFont === preset.id ? "toolbar-picker-option selected" : "toolbar-picker-option"}
+                  onClick={() => {
+                    store.setUiFont(preset.id as UiFontId);
+                    setOpenPicker(null);
+                  }}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
       <button
         className="icon-only"
         onClick={() => setShowSettings(true)}

@@ -252,6 +252,7 @@ interface AppState {
   alignTranscript: string;
   alignRunning: boolean;
   alignProgress: { pct: number; label: string } | null;
+  subtitlePath: string | null;
   videoAudioPath: string;
   videoPhotoPath: string;
   videoPhotoPaths: string[];
@@ -276,6 +277,7 @@ interface AppState {
   videoSpeaker: string;
   videoOutDir: string;
   videoOutName: string;
+  videoStripEpisodePrefix: boolean;
   videoNotifySound: boolean;
   videoFps: number;
   videoRunning: boolean;
@@ -283,12 +285,10 @@ interface AppState {
   videoStopRequested: boolean;
   videoProgress: { pct: number; label: string } | null;
   videoBatchItems: BatchVideoItem[];
-  videoBatchPhotoSingle: string;
-  videoBatchPhotoPool: string[];
+  videoBatchDialogOpen: boolean;
   translating: boolean;
   translateProgress: { done: number; total: number } | null;
   workspaceTab: WorkspaceTab;
-  showBatchAlign: boolean;
   /** Caption layer being edited / highlighted in the studio, by id. */
   captionSelectedLayer: string | null;
   exporting: boolean;
@@ -313,6 +313,7 @@ interface AppState {
   setAlignTranscript: (text: string) => void;
   setAlignRunning: (v: boolean) => void;
   setAlignProgress: (p: { pct: number; label: string } | null) => void;
+  setSubtitlePath: (path: string | null) => void;
   setVideoField: (
     patch: Partial<
       Pick<
@@ -341,6 +342,7 @@ interface AppState {
         | "videoSpeaker"
         | "videoOutDir"
         | "videoOutName"
+        | "videoStripEpisodePrefix"
         | "videoNotifySound"
         | "videoFps"
         | "videoRunning"
@@ -348,15 +350,13 @@ interface AppState {
         | "videoStopRequested"
         | "videoProgress"
         | "videoBatchItems"
-        | "videoBatchPhotoSingle"
-        | "videoBatchPhotoPool"
+        | "videoBatchDialogOpen"
       >
     >,
   ) => void;
   setTranslating: (v: boolean) => void;
   setTranslateProgress: (p: { done: number; total: number } | null) => void;
   setWorkspaceTab: (tab: WorkspaceTab) => void;
-  setShowBatchAlign: (open: boolean) => void;
   setExporting: (v: boolean) => void;
   setExportProgress: (p: { done: number; total: number } | null) => void;
   updateCaptionLayer: (id: string, patch: Partial<CaptionLayer>) => void;
@@ -437,6 +437,7 @@ export const useAppStore = create<AppState>((set) => ({
   alignTranscript: "",
   alignRunning: false,
   alignProgress: null,
+  subtitlePath: null,
   videoAudioPath: "",
   videoPhotoPath: "",
   videoPhotoPaths: [],
@@ -461,6 +462,7 @@ export const useAppStore = create<AppState>((set) => ({
   videoSpeaker: "",
   videoOutDir: "",
   videoOutName: "",
+  videoStripEpisodePrefix: false,
   videoNotifySound: true,
   videoFps: 30,
   videoRunning: false,
@@ -468,12 +470,10 @@ export const useAppStore = create<AppState>((set) => ({
   videoStopRequested: false,
   videoProgress: null,
   videoBatchItems: [],
-  videoBatchPhotoSingle: "",
-  videoBatchPhotoPool: [],
+  videoBatchDialogOpen: false,
   translating: false,
   translateProgress: null,
   workspaceTab: "blocks",
-  showBatchAlign: false,
   captionSelectedLayer: null,
   exporting: false,
   exportProgress: null,
@@ -491,6 +491,7 @@ export const useAppStore = create<AppState>((set) => ({
       mediaUrl: url,
       mediaKind: kind,
       blocks: [],
+      subtitlePath: null,
       history: emptyHistory<SubtitleBlock[], TKey>(),
     }),
   appendLog: (message, status = "info") =>
@@ -510,13 +511,13 @@ export const useAppStore = create<AppState>((set) => ({
   setAlignTranscript: (alignTranscript) => set({ alignTranscript }),
   setAlignRunning: (alignRunning) => set({ alignRunning }),
   setAlignProgress: (alignProgress) => set({ alignProgress }),
+  setSubtitlePath: (subtitlePath) => set({ subtitlePath }),
   setVideoField: (patch) => set(patch),
   // Starting a run clears any stop left over from the previous one.
   setTranslating: (translating) =>
     set(translating ? { translating, translateStopRequested: false } : { translating }),
   setTranslateProgress: (translateProgress) => set({ translateProgress }),
   setWorkspaceTab: (workspaceTab) => set({ workspaceTab }),
-  setShowBatchAlign: (showBatchAlign) => set({ showBatchAlign }),
   setExporting: (exporting) => set({ exporting }),
   setExportProgress: (exportProgress) => set({ exportProgress }),
   updateCaptionLayer: (id, patch) =>
@@ -704,7 +705,7 @@ export const useAppStore = create<AppState>((set) => ({
       translateProgress: null,
       exportProgress: null,
       workspaceTab: "blocks",
-  showBatchAlign: false,
+      subtitlePath: null,
       projectId: null,
       projectName: "Untitled project",
     }),

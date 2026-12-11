@@ -47,6 +47,7 @@ pub fn run() {
             align::check_faster_whisper,
             align::align_whisper_local,
             align::align_whisper_http,
+            align::cancel_alignment,
             ambient::check_ambient_python,
             ambient::render_ambient_video,
             ambient::cancel_ambient_video,

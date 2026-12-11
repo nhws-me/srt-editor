@@ -30,6 +30,17 @@ export function formatShortTime(seconds: number): string {
   return `${m}:${s.toFixed(1).padStart(4, "0")}`;
 }
 
+/** Format a duration using only the units it needs, e.g. `1h 2m 3s`. */
+export function formatDuration(seconds: number): string {
+  const total = Math.floor(Math.max(0, Number.isFinite(seconds) ? seconds : 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainder = total % 60;
+  if (hours > 0) return `${hours}h ${minutes}m ${remainder}s`;
+  if (minutes > 0) return `${minutes}m ${remainder}s`;
+  return `${remainder}s`;
+}
+
 /** Editable form `M:SS.hh`, or `H:MM:SS.hh` past an hour. */
 export function formatTimecode(seconds: number): string {
   const total = Math.max(0, seconds);

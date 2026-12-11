@@ -5,7 +5,6 @@ import {
   Check,
   FolderOpen,
   Image as ImageIcon,
-  Images,
   Link2,
   X,
 } from "lucide-react";
@@ -15,7 +14,6 @@ import { toast } from "../state/toasts";
 import {
   buildBatchVideoItems,
   linkSrtToVideoItem,
-  listPhotosInFolder,
   scanVideoFolder,
   type BatchVideoItem,
 } from "../lib/ambient/batch";
@@ -23,17 +21,22 @@ import type { UnmatchedTxt } from "../lib/align/batch";
 
 export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
   const savedItems = useAppStore((s) => s.videoBatchItems);
-  const savedSingle = useAppStore((s) => s.videoBatchPhotoSingle);
-  const savedPool = useAppStore((s) => s.videoBatchPhotoPool);
+  const photoPaths = useAppStore((s) => s.videoPhotoPaths);
+  const singlePhotoPath = useAppStore((s) => s.videoPhotoPath);
   const setVideoField = useAppStore((s) => s.setVideoField);
   const t = useT();
 
   const [folder, setFolder] = useState("");
   const [recursive, setRecursive] = useState(false);
+  const [onlyExistingSrt, setOnlyExistingSrt] = useState(true);
   const [items, setItems] = useState<BatchVideoItem[]>(savedItems);
   const [unmatchedSrts, setUnmatchedSrts] = useState<UnmatchedTxt[]>([]);
-  const [singlePhoto, setSinglePhoto] = useState(savedSingle);
-  const [photoPool, setPhotoPool] = useState<string[]>(savedPool);
+  const photos =
+    photoPaths.length > 0
+      ? photoPaths
+      : singlePhotoPath
+        ? [singlePhotoPath]
+        : [];
 
   const doScan = async (dir: string, rec: boolean) => {
     try {
@@ -55,33 +58,6 @@ export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
     if (typeof picked === "string") await doScan(picked, recursive);
   };
 
-  const pickSinglePhoto = async () => {
-    const picked = await openDialog({
-      multiple: false,
-      filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }],
-    });
-    if (typeof picked === "string") {
-      setSinglePhoto(picked);
-      setPhotoPool([]);
-    }
-  };
-
-  const pickPhotoFolder = async () => {
-    const picked = await openDialog({ directory: true, multiple: false });
-    if (typeof picked !== "string") return;
-    try {
-      const photos = await listPhotosInFolder(picked);
-      if (photos.length === 0) {
-        toast.err(t("batchVideo.noPhotosInFolder"));
-        return;
-      }
-      setPhotoPool(photos);
-      setSinglePhoto("");
-    } catch (e) {
-      toast.err(e instanceof Error ? e.message : String(e));
-    }
-  };
-
   const pickSrtForItem = async (mediaPath: string) => {
     const picked = await openDialog({
       multiple: false,
@@ -94,13 +70,14 @@ export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
   };
 
   const selectedCount = items.filter((it) => it.selected && it.hasSrt).length;
-  const hasPhoto = Boolean(singlePhoto) || photoPool.length > 0;
+  const hasPhoto = photos.length > 0;
+  const visibleItems = onlyExistingSrt
+    ? items.filter((item) => item.hasSrt)
+    : items;
 
   const confirmSelection = () => {
     setVideoField({
       videoBatchItems: items,
-      videoBatchPhotoSingle: singlePhoto,
-      videoBatchPhotoPool: photoPool,
       videoOutDir: useAppStore.getState().videoOutDir || folder,
     });
     onClose();
@@ -111,10 +88,13 @@ export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
       <div
         className="modal modal-wide align-modal batch-align-modal"
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="batch-video-dialog-title"
       >
         <header>
           <h2>
-            <FolderOpen size={16} /> {t("batchVideo.title")}
+            <FolderOpen size={16} /> <span id="batch-video-dialog-title">{t("batchVideo.title")}</span>
           </h2>
           <button
             className="icon-only"
@@ -156,24 +136,18 @@ export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
           )}
         </div>
 
-        <div className="align-top-row" style={{ flexWrap: "wrap" }}>
-          <button onClick={pickSinglePhoto}>
-            <ImageIcon size={14} /> {t("batchVideo.pickOnePhoto")}
-          </button>
-          <button onClick={pickPhotoFolder}>
-            <Images size={14} /> {t("batchVideo.pickPhotoFolder")}
-          </button>
+        <div className="batch-video-photo-summary">
+          <ImageIcon size={15} />
+          <strong>{t("batchVideo.sharedPhotoPicker")}</strong>
           <span className="muted" style={{ fontSize: 12 }}>
-            {photoPool.length > 0
-              ? t("batchVideo.photoPoolCount", { count: photoPool.length })
-              : singlePhoto
-                ? singlePhoto.split(/[\\/]/).pop()
-                : t("ambient.noPhoto")}
+            {photos.length > 1
+              ? `${photos.length} รูป · ${photos[0].split(/[\\/]/).pop()}`
+              : photos[0]?.split(/[\\/]/).pop() ?? t("ambient.noPhoto")}
           </span>
         </div>
 
         {items.length > 0 && (
-          <div className="batch-align-summary">
+          <div className="batch-align-summary batch-video-summary">
             <span>
               {t("batchVideo.selectedSummary", {
                 selected: selectedCount,
@@ -181,6 +155,14 @@ export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
               })}
             </span>
             <div style={{ display: "flex", gap: 6 }}>
+              <label className="batch-video-filter">
+                <input
+                  type="checkbox"
+                  checked={onlyExistingSrt}
+                  onChange={(e) => setOnlyExistingSrt(e.target.checked)}
+                />
+                {t("batchVideo.filterExistingSrt")}
+              </label>
               <button
                 onClick={() =>
                   setItems((prev) =>
@@ -219,13 +201,15 @@ export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        <div className="batch-align-list">
-          {items.length === 0 ? (
+        <div className="batch-align-list batch-video-list">
+          {visibleItems.length === 0 ? (
             <p className="muted" style={{ textAlign: "center", padding: 24 }}>
-              {t("batchVideo.empty")}
+              {items.length === 0
+                ? t("batchVideo.empty")
+                : t("batchVideo.noExistingSrt")}
             </p>
           ) : (
-            items.map((it) => (
+            visibleItems.map((it) => (
               <div
                 key={it.path}
                 className={`batch-align-row${it.selected ? " selected" : ""}`}

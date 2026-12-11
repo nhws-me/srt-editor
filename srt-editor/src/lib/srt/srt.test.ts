@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatSrtTime,
+  formatDuration,
   parseSrtTime,
   formatShortTime,
   formatTimecode,
@@ -37,6 +38,12 @@ describe("SRT time", () => {
 
   it("formats short display time", () => {
     expect(formatShortTime(65.25)).toBe("1:05.3");
+  });
+
+  it("formats duration with hours, minutes, and seconds only when needed", () => {
+    expect(formatDuration(42)).toBe("42s");
+    expect(formatDuration(125)).toBe("2m 5s");
+    expect(formatDuration(3723)).toBe("1h 2m 3s");
   });
 });
 

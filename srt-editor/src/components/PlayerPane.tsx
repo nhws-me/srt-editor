@@ -114,7 +114,6 @@ export function PlayerPane() {
     settings,
   } = useAppStore();
   const t = useT();
-  const showWaveform = settings.showWaveform;
   const workspaceTab = useAppStore((s) => s.workspaceTab);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const activeBlock = findActiveBlock(blocks, currentTime);
@@ -551,7 +550,7 @@ export function PlayerPane() {
           </button>
         </div>
       )}
-      <div style={{ display: showWaveform ? undefined : "none" }}>
+      <div>
         <div ref={waveRef} className="waveform" />
         {!wave && <p className="muted wave-status">{t("player.waveLoading")}</p>}
         {waveError && (

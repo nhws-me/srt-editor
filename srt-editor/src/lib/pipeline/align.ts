@@ -12,6 +12,7 @@ import {
   parseGlossary,
 } from "../align/glossary";
 import {
+  humanizeAlignProgressLine,
   parseAlignProgressLine,
   type PercentProgress,
 } from "../align/progress";
@@ -61,7 +62,7 @@ export async function runForcedAlignment(
 
   let knownDuration = 0;
   const unlisten = await listen<string>("align-progress", (e) => {
-    cb.log(`Align: ${e.payload}`, "info");
+    cb.log(`Align: ${humanizeAlignProgressLine(e.payload)}`, "info");
     const parsed = parseAlignProgressLine(e.payload, knownDuration);
     knownDuration = parsed.durationSec;
     if (parsed.progress) cb.onProgress?.(parsed.progress);
@@ -88,10 +89,7 @@ export async function runForcedAlignment(
       out.words.length > 0
         ? alignTranscriptToWords(lines, out.words, out.durationSec)
         : alignTranscriptToSegments(lines, out.segments, out.durationSec);
-    const blocks =
-      (settings.extendToNext ?? true)
-        ? extendBlocksToNextStart(rawBlocks, 0.1)
-        : rawBlocks;
+    const blocks = extendBlocksToNextStart(rawBlocks, 0.1);
 
     cb.onProgress?.({ pct: 100, label: "เสร็จเรียบร้อย" });
     cb.log(`Done: ${blocks.length} aligned subtitle block(s)`, "ok");
