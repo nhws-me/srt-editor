@@ -218,70 +218,72 @@ function App() {
       <Toolbar />
       <div className="body">
         <div className="workspace">
-          {workspaceTab === "blocks" && (
-            <div className="workspace-tabs subtitle-actions-bar">
-              <button onClick={pickMedia}>
-                <FileVideo size={14} /> {t("toolbar.openMedia")}
-              </button>
-              {mediaPath && (
-                <span className="muted step-file" title={mediaPath}>
-                  {mediaPath.split(/[\\/]/).pop()}
-                </span>
-              )}
-              <button onClick={pickSrt} title={t("toolbar.openSrtHint")}>
-                <Captions size={14} /> {t("toolbar.openSrt")}
-              </button>
-              <ExportMenu />
-              <span className="spacer" />
-              <button
-                className="icon-only"
-                disabled={undoLabel === null}
-                title={
-                  undoLabel
-                    ? t("tools.undoWhat", { what: t(undoLabel) })
-                    : t("tools.undo")
-                }
-                aria-label={t("tools.undo")}
-                onClick={() => undo()}
-              >
-                <Undo2 size={14} />
-              </button>
-              <button
-                className="icon-only"
-                disabled={redoLabel === null}
-                title={
-                  redoLabel
-                    ? t("tools.redoWhat", { what: t(redoLabel) })
-                    : t("tools.redo")
-                }
-                aria-label={t("tools.redo")}
-                onClick={() => redo()}
-              >
-                <Redo2 size={14} />
-              </button>
-              <button
-                className="icon-only"
-                disabled={!hasBlocks}
-                title={t("tools.findReplace")}
-                aria-label={t("tools.findReplace")}
-                onClick={() => {
-                  setWorkspaceTab("blocks");
-                  setShowFind((v) => !v);
-                }}
-              >
-                <Search size={14} />
-              </button>
-              <button
-                className="icon-only"
-                disabled={!hasBlocks}
-                title={t("tools.timing")}
-                aria-label={t("tools.timing")}
-                onClick={() => setShowTiming(true)}
-              >
-                <Clock size={14} />
-              </button>
-            </div>
-          )}
+          <div className="workspace-tabs subtitle-actions-bar">
+            <button onClick={pickMedia}>
+              <FileVideo size={14} /> {t("toolbar.openMedia")}
+            </button>
+            {mediaPath && (
+              <span className="muted step-file" title={mediaPath}>
+                {mediaPath.split(/[\\/]/).pop()}
+              </span>
+            )}
+            <button onClick={pickSrt} title={t("toolbar.openSrtHint")}>
+              <Captions size={14} /> {t("toolbar.openSrt")}
+            </button>
+            {workspaceTab === "blocks" && (
+              <>
+                <ExportMenu />
+                <span className="spacer" />
+                <button
+                  className="icon-only"
+                  disabled={undoLabel === null}
+                  title={
+                    undoLabel
+                      ? t("tools.undoWhat", { what: t(undoLabel) })
+                      : t("tools.undo")
+                  }
+                  aria-label={t("tools.undo")}
+                  onClick={() => undo()}
+                >
+                  <Undo2 size={14} />
+                </button>
+                <button
+                  className="icon-only"
+                  disabled={redoLabel === null}
+                  title={
+                    redoLabel
+                      ? t("tools.redoWhat", { what: t(redoLabel) })
+                      : t("tools.redo")
+                  }
+                  aria-label={t("tools.redo")}
+                  onClick={() => redo()}
+                >
+                  <Redo2 size={14} />
+                </button>
+                <button
+                  className="icon-only"
+                  disabled={!hasBlocks}
+                  title={t("tools.findReplace")}
+                  aria-label={t("tools.findReplace")}
+                  onClick={() => {
+                    setWorkspaceTab("blocks");
+                    setShowFind((v) => !v);
+                  }}
+                >
+                  <Search size={14} />
+                </button>
+                <button
+                  className="icon-only"
+                  disabled={!hasBlocks}
+                  title={t("tools.timing")}
+                  aria-label={t("tools.timing")}
+                  onClick={() => setShowTiming(true)}
+                >
+                  <Clock size={14} />
+                </button>
+              </>
+            )}
+          </div>
           {showFind && workspaceTab === "blocks" && (
             <FindReplaceBar onClose={() => setShowFind(false)} />
           )}

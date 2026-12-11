@@ -253,7 +253,6 @@ interface AppState {
   alignRunning: boolean;
   alignProgress: { pct: number; label: string } | null;
   videoAudioPath: string;
-  videoSrtPath: string;
   videoPhotoPath: string;
   videoPhotoPaths: string[];
   videoUse16x9: boolean;
@@ -318,9 +317,8 @@ interface AppState {
     patch: Partial<
       Pick<
         AppState,
-        | "videoAudioPath"
-        | "videoSrtPath"
         | "videoPhotoPath"
+        | "videoAudioPath"
         | "videoPhotoPaths"
         | "videoUse16x9"
         | "videoUse1x1"
@@ -440,7 +438,6 @@ export const useAppStore = create<AppState>((set) => ({
   alignRunning: false,
   alignProgress: null,
   videoAudioPath: "",
-  videoSrtPath: "",
   videoPhotoPath: "",
   videoPhotoPaths: [],
   videoUse16x9: true,

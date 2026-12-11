@@ -3,7 +3,6 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   Download,
-  FileAudio,
   FileText,
   FolderOpen,
   Loader2,
@@ -14,13 +13,11 @@ import {
   Square,
 } from "lucide-react";
 import { useAppStore } from "../state/store";
-import { openPath } from "../state/openFiles";
 import { toast } from "../state/toasts";
 import { getMedia } from "../lib/player";
 import { formatSrtTime } from "../lib/srt/time";
 import { blocksToSrt } from "../lib/srt/generate";
 import { saveTextFile } from "../lib/audio/tauri";
-import { AUDIO_EXT, VIDEO_EXT } from "../lib/media/kind";
 import { PlayerPane } from "./PlayerPane";
 import {
   buildClipRanges,
@@ -63,9 +60,11 @@ export function AudioClipsTab() {
   const [previewing, setPreviewing] = useState(false);
   const [paused, setPaused] = useState(false);
   const [previewIdx, setPreviewIdx] = useState(-1);
+  const [highlightedIds, setHighlightedIds] = useState<string[]>([]);
   const previewRangesRef = useRef<ClipRange[]>([]);
   const previewStepRef = useRef(0);
   const anchorIdxRef = useRef<number | null>(null);
+  const tableWrapRef = useRef<HTMLDivElement>(null);
 
   const selectedSet = useMemo(() => new Set(selectedBlockIds), [selectedBlockIds]);
 
@@ -75,30 +74,50 @@ export function AudioClipsTab() {
     globalIdx: number,
   ) => {
     setActiveId(blockId);
+    tableWrapRef.current?.focus();
     if (e.shiftKey && anchorIdxRef.current !== null) {
       const lo = Math.min(anchorIdxRef.current, globalIdx);
       const hi = Math.max(anchorIdxRef.current, globalIdx);
       const rangeIds = blocks.slice(lo, hi + 1).map((b) => b.id);
-      const merged = Array.from(new Set([...selectedBlockIds, ...rangeIds]));
-      useAppStore.setState({ selectedBlockIds: merged });
+      setHighlightedIds(rangeIds);
       return;
     }
     if (e.ctrlKey || e.metaKey) {
-      toggleBlockSelected(blockId);
+      setHighlightedIds((current) =>
+        current.includes(blockId)
+          ? current.filter((id) => id !== blockId)
+          : [...current, blockId],
+      );
       anchorIdxRef.current = globalIdx;
       return;
     }
+    setHighlightedIds([blockId]);
     anchorIdxRef.current = globalIdx;
+  };
+
+  const toggleHighlightedSelection = () => {
+    const targets =
+      highlightedIds.length > 0
+        ? highlightedIds
+        : activeBlock
+          ? [activeBlock.id]
+          : [];
+    if (targets.length === 0) return;
+    const current = useAppStore.getState().selectedBlockIds;
+    const selected = new Set(current);
+    const allSelected = targets.every((id) => selected.has(id));
+    useAppStore.setState({
+      selectedBlockIds: allSelected
+        ? current.filter((id) => !targets.includes(id))
+        : Array.from(new Set([...current, ...targets])),
+    });
   };
 
   const handleTableKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (filteredBlocks.length === 0) return;
     if (e.code === "Space") {
       e.preventDefault();
-      if (activeBlock) {
-        toggleBlockSelected(activeBlock.id);
-        anchorIdxRef.current = activeIdx;
-      }
+      toggleHighlightedSelection();
       return;
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -111,15 +130,17 @@ export function AudioClipsTab() {
       const target = filteredBlocks[nextPos];
       if (target) {
         setActiveId(target.id);
+        const gIdx = blocks.findIndex((b) => b.id === target.id);
+        if (!e.shiftKey) {
+          setHighlightedIds([target.id]);
+          anchorIdxRef.current = gIdx;
+        }
         if (e.shiftKey) {
-          const gIdx = blocks.findIndex((b) => b.id === target.id);
           if (anchorIdxRef.current !== null && gIdx >= 0) {
             const lo = Math.min(anchorIdxRef.current, gIdx);
             const hi = Math.max(anchorIdxRef.current, gIdx);
             const rangeIds = blocks.slice(lo, hi + 1).map((b) => b.id);
-            useAppStore.setState({
-              selectedBlockIds: Array.from(new Set([...selectedBlockIds, ...rangeIds])),
-            });
+            setHighlightedIds(rangeIds);
           }
         }
       }
@@ -141,6 +162,16 @@ export function AudioClipsTab() {
   const activeBlock = activeIdx >= 0 ? blocks[activeIdx] : null;
   const exportCount =
     selectedBlockIds.length > 0 ? selectedBlockIds.length : blocks.length;
+  const extendTargets =
+    selectedBlockIds.length > 0
+      ? selectedBlockIds
+      : activeBlock
+        ? [activeBlock.id]
+        : [];
+  const canExtendTargets = extendTargets.some((id) => {
+    const index = blocks.findIndex((block) => block.id === id);
+    return index >= 0 && index < blocks.length - 1;
+  });
 
   useEffect(() => {
     if (mediaPath && !outDir) {
@@ -243,24 +274,6 @@ export function AudioClipsTab() {
     return () => window.clearInterval(timer);
   }, [previewing, paused]);
 
-  const pickMediaFile = async () => {
-    const picked = await openDialog({
-      multiple: false,
-      filters: [
-        { name: "Audio / Video", extensions: [...AUDIO_EXT, ...VIDEO_EXT] },
-      ],
-    });
-    if (typeof picked === "string") await openPath(picked);
-  };
-
-  const pickSrtFile = async () => {
-    const picked = await openDialog({
-      multiple: false,
-      filters: [{ name: "Subtitles", extensions: ["srt", "vtt"] }],
-    });
-    if (typeof picked === "string") await openPath(picked);
-  };
-
   const pickOutFolder = async () => {
     const picked = await openDialog({ directory: true, multiple: false });
     if (typeof picked === "string") setOutDir(picked);
@@ -330,10 +343,19 @@ export function AudioClipsTab() {
   };
 
   const extendToNextSegment = () => {
-    if (!activeBlock || activeIdx < 0 || activeIdx >= blocks.length - 1) return;
-    const targetEnd = Math.round((blocks[activeIdx + 1].start - 0.1) * 100) / 100;
-    if (targetEnd > activeBlock.end) {
-      setTimes(activeBlock.id, activeBlock.start, targetEnd);
+    const indices = extendTargets
+      .map((id) => blocks.findIndex((block) => block.id === id))
+      .filter((index) => index >= 0 && index < blocks.length - 1)
+      .sort((a, b) => b - a);
+    for (const index of indices) {
+      const current = useAppStore.getState().blocks;
+      const block = current[index];
+      const next = current[index + 1];
+      if (!block || !next) continue;
+      const targetEnd = Math.round((next.start - 0.1) * 100) / 100;
+      if (targetEnd > block.end) {
+        setTimes(block.id, block.start, targetEnd);
+      }
     }
   };
 
@@ -495,9 +517,9 @@ export function AudioClipsTab() {
           <button
             type="button"
             onClick={extendToNextSegment}
-            disabled={!activeBlock || activeIdx >= blocks.length - 1}
+            disabled={!canExtendTargets}
           >
-            ⏭ จบชนท่อนถัดไป
+            ⏭ จบชนท่อนถัดไป{selectedBlockIds.length > 1 ? ` (${selectedBlockIds.length})` : ""}
           </button>
           <span className="spacer" />
           <span className="muted" style={{ fontSize: 12 }}>
@@ -509,6 +531,7 @@ export function AudioClipsTab() {
           className="sermon-table-wrap"
           style={{ fontSize: tableFontPx }}
           tabIndex={0}
+          ref={tableWrapRef}
           onKeyDown={handleTableKeyDown}
           title="กด Spacebar เพื่อติ๊ก/ยกเลิก • Shift+คลิก เลือกช่วง • Ctrl+คลิก เลือกทีละแถว"
         >
@@ -536,7 +559,7 @@ export function AudioClipsTab() {
                   return (
                     <tr
                       key={b.id}
-                      className={`${checked ? "is-checked" : ""} ${isActive ? "is-active" : ""}`}
+                      className={`${checked ? "is-checked" : ""} ${isActive ? "is-active" : ""} ${highlightedIds.includes(b.id) ? "is-highlighted" : ""}`}
                       onClick={(e) => handleRowClick(e, b.id, globalIdx)}
                       onDoubleClick={() => {
                         setActiveId(b.id);
@@ -556,8 +579,14 @@ export function AudioClipsTab() {
                       <td
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                            handleRowClick(e, b.id, globalIdx);
+                            return;
+                          }
                           toggleBlockSelected(b.id);
                           setActiveId(b.id);
+                          setHighlightedIds([b.id]);
+                          tableWrapRef.current?.focus();
                         }}
                       >
                         <input
@@ -581,25 +610,10 @@ export function AudioClipsTab() {
         </div>
       </div>
 
-      {/* Right pane: 3 Sermon-Transcriber Control Groups */}
+      {/* Right pane: preview and export controls */}
       <div className="sermon-right">
         <section className="sermon-group">
-          <h4>1. แหล่งข้อมูล (ไฟล์เสียง & ซับ)</h4>
-          <div className="sermon-btn-row">
-            <button type="button" onClick={pickMediaFile}>
-              <FileAudio size={14} /> เปิดไฟล์เสียงในเครื่อง
-            </button>
-            <button type="button" onClick={pickSrtFile}>
-              <FolderOpen size={14} /> Import .srt
-            </button>
-          </div>
-          <div className="muted sermon-path">
-            เสียง: {mediaPath ? mediaPath.split(/[\\/]/).pop() : "ยังไม่ได้เลือกไฟล์เสียง"}
-          </div>
-        </section>
-
-        <section className="sermon-group">
-          <h4>2. มีเดียเพลย์เยอร์ (พรีวิวฟังท่อนที่เลือกต่อกัน)</h4>
+          <h4>1. มีเดียเพลย์เยอร์ (พรีวิวฟังท่อนที่เลือกต่อกัน)</h4>
           <div className="sermon-embedded-player">
             <PlayerPane />
           </div>
@@ -642,7 +656,7 @@ export function AudioClipsTab() {
         </section>
 
         <section className="sermon-group">
-          <h4>3. รูปแบบไฟล์ & เริ่มตัดรวม (Export)</h4>
+          <h4>2. รูปแบบไฟล์ & เริ่มตัดรวม (Export)</h4>
           <div className="sermon-radio-row">
             {(["mp3", "m4a", "wav"] as ClipFormat[]).map((fmt) => (
               <label key={fmt} className={`sermon-radio ${format === fmt ? "checked" : ""}`}>

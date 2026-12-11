@@ -22,10 +22,6 @@ pub fn run() {
             let handle = app.handle().clone();
             app.manage(db::init(&handle)?);
             audio::purge_old_temp_chunks();
-            // Give Windows a real menu bar (File/Edit/View/Window/Help with the
-            // standard copy/paste/undo items). macOS already shows a default
-            // app menu; Windows shows none unless one is set explicitly.
-            app.set_menu(tauri::menu::Menu::default(&handle)?)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

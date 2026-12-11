@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  FileAudio,
   Film,
   FolderOpen,
   Image as ImageIcon,
@@ -22,8 +21,8 @@ import { useT } from "../state/useT";
 import { toast } from "../state/toasts";
 import { blocksToSrt } from "../lib/srt/generate";
 import { readTextFile } from "../lib/audio/tauri";
-import { AUDIO_EXT, VIDEO_EXT, extensionOf } from "../lib/media/kind";
 import { parseAmbientProgressLine } from "../lib/align/progress";
+import { humanizeAmbientLog } from "../lib/ambient/log";
 import { playAlignNotificationSound } from "../lib/align/notify";
 import {
   ALL_THEME_IDS,
@@ -344,11 +343,10 @@ export function VideoTab() {
 
   const mediaPath = useAppStore((s) => s.mediaPath);
   const blocks = useAppStore((s) => s.blocks);
+  const lastVideoAudioPath = useAppStore((s) => s.videoAudioPath);
   const pythonPath = useAppStore((s) => s.settings.alignment.pythonPath);
   const appendLog = useAppStore((s) => s.appendLog);
 
-  const audioPath = useAppStore((s) => s.videoAudioPath);
-  const srtPath = useAppStore((s) => s.videoSrtPath);
   const photoPath = useAppStore((s) => s.videoPhotoPath);
   const photoPaths = useAppStore((s) => s.videoPhotoPaths);
   const effectivePhotos =
@@ -396,8 +394,8 @@ export function VideoTab() {
 
   const t = useT();
 
-  const effectiveAudio = audioPath || mediaPath || "";
-  const hasSubtitles = Boolean(srtPath) || blocks.length > 0;
+  const effectiveAudio = mediaPath ?? "";
+  const hasSubtitles = blocks.length > 0;
   const hasPhotos = isBatchMode
     ? Boolean(batchPhotoSingle) || batchPhotoPool.length > 0
     : effectivePhotos.length > 0;
@@ -410,48 +408,37 @@ export function VideoTab() {
   if (!use16x9 && !use1x1 && !use9x16) missingItems.push("ยังไม่ได้เลือกขนาดวิดีโอ");
   if (!outDir.trim()) missingItems.push("ยังไม่ได้เลือกโฟลเดอร์เซฟไฟล์");
 
-  const pickAudioAndSrt = async () => {
-    const picked = await openDialog({
-      multiple: true,
-      filters: [
-        {
-          name: "เสียง / ซับ (.srt)",
-          extensions: [...AUDIO_EXT, ...VIDEO_EXT, "srt"],
-        },
-      ],
-    });
-    if (!picked) return;
-    const list = Array.isArray(picked) ? picked : [picked];
-    for (const p of list) {
-      const ext = extensionOf(p);
-      if (ext === "srt") {
-        setVideoField({ videoSrtPath: p });
-      } else if (AUDIO_EXT.includes(ext) || VIDEO_EXT.includes(ext)) {
-        const stem = fileStem(p);
-        setVideoField({
-          videoAudioPath: p,
-          videoTitle: stem,
-          videoOutName: stem,
-        });
-      }
-    }
-  };
-
   // Auto-populate Episode Title and Output Name from the active audio filename.
   useEffect(() => {
     if (!effectiveAudio) return;
     const stem = fileStem(effectiveAudio);
+    const previousStem = lastVideoAudioPath
+      ? fileStem(lastVideoAudioPath)
+      : "";
     const patch: Record<string, string> = {};
-    if (!title) patch.videoTitle = stem;
-    if (!outName) patch.videoOutName = stem;
+    if (
+      (!title || (previousStem && title === previousStem)) &&
+      title !== stem
+    ) {
+      patch.videoTitle = stem;
+    }
+    if (
+      (!outName || (previousStem && outName === previousStem)) &&
+      outName !== stem
+    ) {
+      patch.videoOutName = stem;
+    }
     if (!outDir) {
       const dir = effectiveAudio.replace(/[\\/][^\\/]+$/, "");
       if (dir && dir !== effectiveAudio) patch.videoOutDir = dir;
     }
+    if (lastVideoAudioPath !== effectiveAudio) {
+      patch.videoAudioPath = effectiveAudio;
+    }
     if (Object.keys(patch).length > 0) setVideoField(patch);
-  }, [effectiveAudio, title, outName, outDir, setVideoField]);
+  }, [effectiveAudio, lastVideoAudioPath, title, outName, outDir, setVideoField]);
 
-  // Drag-and-drop audio, .srt, or photo files directly while on Tab 3.
+  // The app handles media and subtitle drops globally; this tab only handles photos.
   useEffect(() => {
     let dispose: (() => void) | undefined;
     let cancelled = false;
@@ -464,22 +451,9 @@ export function VideoTab() {
     webview
       .onDragDropEvent((event) => {
         if (event.payload.type !== "drop") return;
-        const droppedPhotos: string[] = [];
-        for (const p of event.payload.paths) {
-          const ext = extensionOf(p);
-          if (PHOTO_EXT.includes(ext)) {
-            droppedPhotos.push(p);
-          } else if (ext === "srt") {
-            setVideoField({ videoSrtPath: p });
-          } else if (AUDIO_EXT.includes(ext) || VIDEO_EXT.includes(ext)) {
-            const stem = fileStem(p);
-            setVideoField({
-              videoAudioPath: p,
-              videoTitle: stem,
-              videoOutName: stem,
-            });
-          }
-        }
+        const droppedPhotos = event.payload.paths.filter((path) =>
+          PHOTO_EXT.some((ext) => path.toLowerCase().endsWith(`.${ext}`)),
+        );
         if (droppedPhotos.length > 0) {
           setPhotos(droppedPhotos);
         }
@@ -504,17 +478,6 @@ export function VideoTab() {
       setPhotos(picked);
     } else if (typeof picked === "string") {
       setPhotos([picked]);
-    }
-  };
-
-  const pickPhotoFolder = async () => {
-    const folder = await openDialog({ directory: true, multiple: false });
-    if (typeof folder !== "string") return;
-    try {
-      const list = await invoke<string[]>("list_photos_in_folder", { folder });
-      if (list.length > 0) setPhotos(list);
-    } catch (e) {
-      appendLog(`Photo folder scan failed: ${e}`, "err");
     }
   };
 
@@ -570,7 +533,7 @@ export function VideoTab() {
 
     let activeBatchLabel = "";
     const unlisten = await listen<string>("ambient-progress", (e) => {
-      appendLog(`[Ambient] ${e.payload}`, "info");
+      appendLog(`[Ambient] ${humanizeAmbientLog(e.payload)}`, "info");
       const parsed = parseAmbientProgressLine(e.payload);
       if (parsed) {
         setVideoField({
@@ -656,7 +619,7 @@ export function VideoTab() {
             });
             doneCount++;
             batchCreated.push(...res.files);
-            appendLog(`[Batch Video] Done ${cur.name}`, "ok");
+            appendLog(`[วิดีโอชุด] ทำสำเร็จ: ${cur.name}`, "ok");
             if (notifySound && i < selectedBatch.length - 1) {
               playAlignNotificationSound(1);
             }
@@ -664,7 +627,7 @@ export function VideoTab() {
             if (useAppStore.getState().videoStopRequested) break;
             errCount++;
             const msg = e instanceof Error ? e.message : String(e);
-            appendLog(`[Batch Video] Failed ${cur.name}: ${msg}`, "err");
+            appendLog(`[วิดีโอชุด] ไม่สำเร็จ: ${cur.name}: ${msg}`, "err");
           }
         }
 
@@ -683,13 +646,11 @@ export function VideoTab() {
           toast.ok(t("toolbar.stopping"));
         }
       } else {
-        const srtContent = srtPath
-          ? await readTextFile(srtPath)
-          : blocksToSrt(blocks);
+        const srtContent = blocksToSrt(blocks);
 
         const jobs = buildJobs();
         appendLog(
-          `Rendering Ambient Video (${jobs.map((j) => j.mode).join(" + ")}, font=${font}, ${encoder})…`,
+          `กำลังเรนเดอร์วิดีโอ (${jobs.map((j) => j.mode).join(" + ")}, ฟอนต์ ${font}, ตัวเข้ารหัส ${encoder})…`,
           "run",
         );
         const res = await invoke<{ files: string[] }>("render_ambient_video", {
@@ -716,7 +677,7 @@ export function VideoTab() {
           playAlignNotificationSound(1);
         }
         appendLog(
-          `Ambient video ready (${res.files.length} file(s)) in ${outDir}`,
+          `เรนเดอร์วิดีโอเสร็จแล้ว (${res.files.length} ไฟล์) บันทึกที่ ${outDir}`,
           "ok",
         );
         if (res.files.length > 0) {
@@ -727,7 +688,7 @@ export function VideoTab() {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (!useAppStore.getState().videoStopRequested) {
-        appendLog(`Ambient video failed: ${msg}`, "err");
+        appendLog(`เรนเดอร์วิดีโอไม่สำเร็จ: ${msg}`, "err");
         toast.err(t("toast.ambientFailed", { error: msg }));
       }
     } finally {
@@ -747,42 +708,12 @@ export function VideoTab() {
         <div className="video-topbar-files">
           <button
             type="button"
-            className={!isBatchMode && (!effectiveAudio || !hasSubtitles) ? "needs-input" : ""}
-            onClick={pickAudioAndSrt}
-            disabled={running}
-            title="เลือกไฟล์เสียงและไฟล์ .srt พร้อมกัน หรือเลือกทีละไฟล์ได้"
-          >
-            <FileAudio size={14} /> เลือกเสียง / .srt...
-          </button>
-          <span className={`muted step-file ${!isBatchMode && !effectiveAudio ? "missing-text" : ""}`}>
-            {effectiveAudio
-              ? effectiveAudio.split(/[\\/]/).pop()
-              : t("ambient.noAudio")}
-          </span>
-          <span className="muted">•</span>
-          <span className={`muted step-file ${!isBatchMode && !hasSubtitles ? "missing-text" : ""}`}>
-            {srtPath
-              ? srtPath.split(/[\\/]/).pop()
-              : blocks.length > 0
-                ? t("ambient.usingEditorSrt", { count: blocks.length })
-                : t("ambient.noSrt")}
-          </span>
-
-          <button
-            type="button"
             className={!hasPhotos ? "needs-input" : ""}
             onClick={pickPhoto}
             disabled={running}
+            title="เลือกรูปภาพได้หลายไฟล์พร้อมกัน"
           >
             <ImageIcon size={14} /> {t("ambient.pickPhoto")}
-          </button>
-          <button
-            type="button"
-            className={!hasPhotos ? "needs-input" : ""}
-            onClick={pickPhotoFolder}
-            disabled={running}
-          >
-            <FolderOpen size={14} /> ทั้งโฟลเดอร์รูป...
           </button>
           <span className={`muted step-file ${!hasPhotos ? "missing-text" : ""}`}>
             {effectivePhotos.length > 1
@@ -1166,12 +1097,17 @@ export function VideoTab() {
             </div>
           </div>
 
-          <div className="ambient-step">
-            <label className="step-title">{t("ambient.saveStep")}</label>
+          <div
+            className={`ambient-step video-output-step ${outDir.trim() ? "is-ready" : "is-missing"}`}
+            aria-labelledby="video-output-folder-label"
+          >
+            <label id="video-output-folder-label" className="step-title">
+              {t("ambient.saveStep")}
+            </label>
             <div className="step-row">
               <button
                 type="button"
-                className={!outDir.trim() ? "needs-input" : ""}
+                className={`output-folder-button ${!outDir.trim() ? "needs-input" : "primary"}`}
                 onClick={pickOutDir}
                 disabled={running}
               >
@@ -1181,6 +1117,11 @@ export function VideoTab() {
                 {outDir || t("ambient.noOutDir")}
               </span>
             </div>
+            {!outDir.trim() && (
+              <span className="missing-text" role="status">
+                ต้องเลือกโฟลเดอร์บันทึกก่อนเริ่มเรนเดอร์
+              </span>
+            )}
             <label className="style-ctrl">
               <span>{t("ambient.outNameLabel")}</span>
               <input

@@ -20,6 +20,8 @@ import random
 import re
 import shutil
 import subprocess
+from queue import Queue
+from threading import Thread
 import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -2245,6 +2247,30 @@ def _render_layout_transition(
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+def gpu_rgb_to_yuv420p_bytes(frame) -> bytes:
+    if torch is None or F is None or not frame.is_cuda:
+        raise RuntimeError("GPU RGB-to-YUV conversion requires a CUDA frame")
+    height, width, channels = frame.shape
+    if channels != 3 or width % 2 or height % 2:
+        raise ValueError(f"YUV420p requires an even-sized RGB frame, got {width}x{height}")
+
+    rgb = frame.to(dtype=torch.float32).clamp(0.0, 255.0)
+    red, green, blue = rgb.unbind(dim=2)
+    y = 16.0 + 0.182586 * red + 0.614231 * green + 0.062007 * blue
+    u = 128.0 - 0.100644 * red - 0.338572 * green + 0.439216 * blue
+    v = 128.0 + 0.439216 * red - 0.398942 * green - 0.040274 * blue
+    u = F.avg_pool2d(u[None, None], kernel_size=2, stride=2).squeeze(0).squeeze(0)
+    v = F.avg_pool2d(v[None, None], kernel_size=2, stride=2).squeeze(0).squeeze(0)
+    planes = torch.cat(
+        (
+            y.round().clamp(16, 235).to(torch.uint8).reshape(-1),
+            u.round().clamp(16, 240).to(torch.uint8).reshape(-1),
+            v.round().clamp(16, 240).to(torch.uint8).reshape(-1),
+        )
+    )
+    return planes.cpu().numpy().tobytes()
+
+
 def generate_video(
     audio_path: Path,
     photo_path: Path,
@@ -2366,23 +2392,26 @@ def generate_video(
     use_gpu_render = (
         HAS_CUDA_TORCH
         and all(s[1].gpu_ready for s in slots)
+        and (intro_bd is None or intro_bd.gpu_ready)
     )
     if use_gpu_render:
         free_bytes, _ = torch.cuda.mem_get_info(0)
-        required_bytes = max(1024**3, width * height * 3 * 4 * 8)
+        render_reserve = max(192 * 1024**2, width * height * 3 * 4 * 8)
+        minimum_cache = 16 * 1024**2
+        required_bytes = render_reserve + minimum_cache
         if free_bytes < required_bytes:
             low_cuda_memory = True
             use_gpu_render = False
         else:
             _GPU_LAYOUT_ASSET_CACHE_LIMIT = min(
                 512 * 1024 * 1024,
-                free_bytes - required_bytes,
+                free_bytes - render_reserve,
             )
     if HAS_CUDA_TORCH and not use_gpu_render:
         if low_cuda_memory:
             print(
                 f"[{mode}] Low CUDA memory ({free_bytes / 1024**2:.0f} MiB free; "
-                f"{required_bytes / 1024**2:.0f} MiB recommended); falling back to NumPy CPU rendering."
+                f"{required_bytes / 1024**2:.0f} MiB needed); using NumPy CPU rendering."
             )
         else:
             print(f"[{mode}] CUDA assets unavailable; falling back to NumPy CPU rendering.")
@@ -2416,19 +2445,47 @@ def generate_video(
     print(f"[{mode}] Video encoder: {'NVIDIA h264_nvenc' if use_nvenc else 'CPU libx264 (fast)'}")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    input_pix_fmt = "yuv420p" if use_gpu_render else "rgb24"
     ffmpeg_cmd = [
         "ffmpeg", "-y",
-        "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+        "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", input_pix_fmt,
         "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
         "-i", str(audio_path),
         *vcodec_args,
         "-pix_fmt", "yuv420p",
+        "-colorspace", "bt709",
+        "-color_primaries", "bt709",
+        "-color_trc", "bt709",
         "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
         str(output_path),
     ]
 
     proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
+    frame_queue = Queue(maxsize=3)
+    writer_errors: List[Exception] = []
+
+    def write_frames():
+        try:
+            while True:
+                frame_bytes = frame_queue.get()
+                try:
+                    if frame_bytes is None:
+                        return
+                    if not writer_errors:
+                        proc.stdin.write(frame_bytes)
+                except Exception as exc:
+                    writer_errors.append(exc)
+                finally:
+                    frame_queue.task_done()
+        finally:
+            try:
+                proc.stdin.close()
+            except Exception as exc:
+                writer_errors.append(exc)
+
+    writer = Thread(target=write_frames, name="ffmpeg-frame-writer", daemon=True)
+    writer.start()
     period = max(5.0, cycle_secs)
     fade_secs = min(2.4, period * 0.28)
 
@@ -2442,7 +2499,7 @@ def generate_video(
                 if t < intro_trans_start:
                     if use_gpu_render and intro_bd.gpu_ready:
                         frame_t = intro_bd.render_bg_gpu(t, cycle_secs)
-                        frame_bytes = frame_t.byte().cpu().numpy().tobytes()
+                        frame_bytes = frame_t
                     else:
                         frame_arr = intro_bd.render_bg_arr(t, cycle_secs)
                         frame_bytes = frame_arr.tobytes()
@@ -2459,7 +2516,7 @@ def generate_video(
                             inactive_base_alpha=inactive_opacity,
                         )
                         blended_t = (morphed_t * (1.0 - alpha) + sub_t * alpha).clamp(0.0, 255.0)
-                        frame_bytes = blended_t.byte().cpu().numpy().tobytes()
+                        frame_bytes = blended_t
                     else:
                         bg_only_arr = intro_bd.render_bg_arr(t, cycle_secs, apply_overlay=False)
                         morphed_bg = _render_layout_transition(bg_only_arr, intro_bd, bd_target, alpha)
@@ -2499,7 +2556,7 @@ def generate_video(
                             cur_layouts, t, cur_px, cur_py, cur_pw, cur_ph, cur_fy,
                             inactive_base_alpha=inactive_opacity,
                         )
-                        frame_bytes = frame_t.byte().cpu().numpy().tobytes()
+                        frame_bytes = frame_t
                     else:
                         bg_only_arr = bd_a.render_bg_arr(t, cycle_secs, apply_overlay=False)
                         morphed_bg = _render_layout_transition(bg_only_arr, bd_a, bd_b, alpha)
@@ -2517,7 +2574,7 @@ def generate_video(
                             slot_layouts, t, px_a, py_a, pw_a, ph_a, fy_a,
                             inactive_base_alpha=inactive_opacity,
                         )
-                        frame_bytes = frame_t.byte().cpu().numpy().tobytes()
+                        frame_bytes = frame_t
                     else:
                         frame_arr = composite_lyrics_arr(
                             bd_a.render_bg_arr(t, cycle_secs),
@@ -2533,7 +2590,7 @@ def generate_video(
                         layouts, t, px, py, pw, ph, fy,
                         inactive_base_alpha=inactive_opacity,
                     )
-                    frame_bytes = frame_t.byte().cpu().numpy().tobytes()
+                    frame_bytes = frame_t
                 else:
                     frame_arr = composite_lyrics_arr(
                         bd.render_bg_arr(t, cycle_secs),
@@ -2542,14 +2599,19 @@ def generate_video(
                     )
                     frame_bytes = frame_arr.tobytes()
 
-            proc.stdin.write(frame_bytes)
+            if use_gpu_render:
+                frame_bytes = gpu_rgb_to_yuv420p_bytes(frame_bytes)
+            frame_queue.put(frame_bytes)
 
             if (f_idx + 1) % (fps * 5) == 0 or f_idx + 1 == total_frames:
                 pct = (f_idx + 1) * 100.0 / total_frames
                 print(f"[{mode}] Progress: {f_idx + 1}/{total_frames} ({pct:.1f}%)")
     finally:
-        proc.stdin.close()
+        frame_queue.put(None)
+        writer.join()
         ret = proc.wait()
+        if writer_errors:
+            raise RuntimeError(f"ffmpeg frame writer failed: {writer_errors[0]}")
         if ret != 0:
             raise RuntimeError(f"ffmpeg exited with code {ret}")
 

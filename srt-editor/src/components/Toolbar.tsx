@@ -20,7 +20,6 @@ import {
   type ThemeMode,
   type UiFontId,
 } from "../lib/theme";
-import { APP_VERSION } from "../lib/version";
 import { AboutDialog } from "./AboutDialog";
 import { OpProgress } from "./OpProgress";
 
@@ -38,12 +37,6 @@ export function Toolbar() {
 
   return (
     <header className="toolbar toolbar-with-tabs">
-      <img className="app-logo" src="/logo-srt-editor.png" alt={t("app.name")} />
-      <span className="app-title">
-        <small className="app-version" title={t("toolbar.version")}>
-          v{APP_VERSION}
-        </small>
-      </span>
       <nav className="folder-tabs" role="tablist" aria-label="Workspace">
         <button
           role="tab"

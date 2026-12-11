@@ -6,24 +6,17 @@ Rules for all agents:
 3. If you discover a new task while working: add it to **Pending** with a `T-NNN` ID
 4. Only one agent should own a task at a time — don't start a task already **In Progress**
 
+## Experimental Work
+> **ทดลอง:** งาน T-068–T-077 เป็นการทดลองใช้งาน หากไม่เวิร์ค ผู้ใช้อาจย้อนกลับไปใช้โค้ดก่อนเริ่มชุดงานนี้ได้ ต้องรักษาจุดอ้างอิงก่อนเริ่มและหลีกเลี่ยงการทับการเปลี่ยนแปลงอื่นที่ไม่เกี่ยวข้อง
+
 ## In Progress
-- [ ] **T-068** — Keep Ambient Video Maker on GPU with bounded lazy subtitle-sprite caching _(copilot, 2026-12-11)_
+
 - [ ] **T-061** — Batch Queue + OneDrive Files On-Demand space-saving + `.txt` transcript export + $10/month API budget guard _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
 - [ ] **T-027** — Extracted WAV chunks are written to a timestamped dir under the system temp dir and never removed — every run leaks the whole audio track. Clean up after generation, or purge old `srt-editor/*` dirs at startup _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
 
 ## Pending
-- [ ] **T-073** — Audio Clips tab (`AudioClipsTab.tsx`): allow "End flush with next cue" (`จบชนท่อนถัดไป`) to apply to all selected clips at once in one click
-- [ ] **T-074** — Audio Clips tab (`AudioClipsTab.tsx`): `Ctrl`/`Shift`+click highlights clips first without toggling checkmarks; pressing `Spacebar` toggles check/uncheck for all highlighted clips at once
-- [ ] **T-075** — Unify top file buttons across all 3 tabs using Tab 1 (`Toolbar` `เปิดไฟล์สื่อ` / `เปิดไฟล์ SRT`) as the single canonical bar; remove duplicate audio/SRT pickers from Tab 2 (`AudioClipsTab`) and Tab 3 (`VideoTab`), keep tab-specific actions (e.g. Tab 3 photo picker), and merge `เลือกรูปภาพ...` + `ทั้งโฟลเดอร์รูป...` into a single multi-select photo button
-- [ ] **T-076** — Remove the app icon and version badge (`v0.5.3`) from `Toolbar.tsx`
-- [ ] **T-077** — Remove the top native menu bar (`File / Edit / Window / Help`) and rename the application/window title to `ws:nhws studio`
-- [ ] **T-069** — Video render speed optimization (`scripts/make_video.py`): convert `RGB -> YUV420p` on GPU (`PyTorch`) to halve pipe bandwidth (3.1 MB/frame instead of 6.2 MB/frame) + use a background writer thread (`Queue`) to overlap GPU rendering with `ffmpeg` encoding
-- [ ] **T-070** — Human-readable Thai Process Log (`ProcessPanel` / `VideoTab` / `make_video.py`): translate technical English/jargon log lines (e.g. `PyTorch CUDA`, `h264_nvenc`, `Lazy GPU subtitle cache`, `Progress`, `Waveform rendered`) into plain Thai for everyday users
-- [ ] **T-071** — Video render completion banner & "Open output folder" button in `VideoTab.tsx`: clearly indicate when rendering finishes and provide a one-click button to open the destination folder in Explorer
-- [ ] **T-072** — Prominent "Choose save folder" (`เลือกโฟลเดอร์เซฟไฟล์`) control in `VideoTab.tsx`: make the output directory selector much more visible/harder to overlook before rendering
 - [ ] **T-066** — Ambient Video Maker style controls in UI (`make_video.py`): expose font picker (`Sarabun` / `IBM Plex Sans Thai`), font size (`72 px`, active `1.045×`), active opacity (`0.72`) & glow (`0.38` / `10 px`), blur (`1.3 px` active, `1.3–3.2 px` inactive), portrait blend opacity (`0.85` / `0.82`) & contrast (`1.10×`), spacing (`12 px` line / `50–52 px` cue gap), scroll speed (`0.42 s`), wave lift (`5 px`), film grain (`4.0`), and FPS (`30`)
 - [ ] **T-062** — Auto-resolve token pricing from selected model & provider (using verified rates + `thoughtsTokenCount`) and update the budget/pricing UI so users don't have to enter rates manually
-- [ ] **T-063** — Forced Alignment: import existing `.txt` transcript + audio/video to align timestamps and generate `.srt` locally (via `faster-whisper` GPU or Whisper endpoint, 0 API tokens)
 - [ ] **T-011** — Bundle ffmpeg as Tauri sidecar binary so users don't need system ffmpeg
 - [ ] **T-015** — Parallel chunk transcription with concurrency limit + retry on 429
 - [ ] **T-018** — Thinking-level / temperature controls in Settings, passed through to `generationConfig`
@@ -32,7 +25,6 @@ Rules for all agents:
 - [ ] **T-022** — Style controls for the subtitle overlay (font size, position, background opacity)
 - [ ] **T-023** — Clamp block times to the media duration; today the forward ripple can push past the end
 - [ ] **T-026** — `extract_audio_chunks` derives `start_sec` as `i * chunk_secs`; ffmpeg's segment cuts aren't guaranteed exact, so times can drift. Accumulate the probed `duration_sec` of preceding chunks instead (`src-tauri/src/audio.rs`)
-- [ ] **T-027** — Extracted WAV chunks are written to a timestamped dir under the system temp dir and never removed — every run leaks the whole audio track. Clean up after generation, or purge old `srt-editor/*` dirs at startup
 - [ ] **T-028** — `Toolbar`, `PlayerPane` and `ProjectsDialog` still call `useAppStore()` with no selector, so they re-subscribe to the whole store and re-render on every `currentTime` tick. `BlockItem` was fixed in T-034; do the same for the rest
 - [ ] **T-029** — `parseSrt` accepts overlapping or out-of-order cues from an imported file; run the parsed list through the same ordering/no-overlap normalisation the editor guarantees
 
@@ -51,6 +43,16 @@ Rules for all agents:
 - [ ] **T-038** — Resizable height for the player in the `top` layout (only width is resizable today)
 
 ## Done
+- [x] **T-068** — Keep Ambient Video Maker rendering on CUDA when practical by lowering the fixed memory reserve and deriving a bounded lazy subtitle-sprite cache from free VRAM _(copilot, 2026-12-11)_
+- [x] **T-069** — Convert CUDA RGB frames to BT.709 YUV420p before piping to ffmpeg and overlap encoding with rendering using a bounded writer queue _(copilot, 2026-12-11)_
+- [x] **T-070** — Translate Ambient Video Maker renderer, cache, encoder, progress and completion logs into plain Thai _(copilot, 2026-12-11)_
+- [x] **T-071** — Verified the existing render-completion dialog already offers one-click open-video and reveal-output-folder actions _(copilot, 2026-12-11)_
+- [x] **T-072** — Emphasize the output-folder control and clearly show that it is required before rendering _(copilot, 2026-12-11)_
+- [x] **T-073** — Apply “End flush with next cue” to every selected audio clip with one click _(copilot, 2026-12-11)_
+- [x] **T-074** — Separate Ctrl/Shift range highlighting from checkmarks and let Space toggle the highlighted set _(copilot, 2026-12-11)_
+- [x] **T-075** — Share media/SRT open controls across tabs, remove duplicate pickers and use one multi-select photo picker _(copilot, 2026-12-11)_
+- [x] **T-076** — Remove the app icon and version badge from the toolbar _(copilot, 2026-12-11)_
+- [x] **T-077** — Remove the explicit native menu and rename the window title to `ws:nhws studio` _(copilot, 2026-12-11)_
 - [x] **T-067** — Prevent Ambient Video Maker GPU/CPU memory exhaustion by checking available VRAM and using a bounded lazy CPU sprite cache when GPU rendering is unavailable _(copilot, 2026-12-10)_
 - [x] **T-065** — Ambient Video Maker integration: bundled `scripts/make_video.py` + Thai fonts (`Sarabun`, `IBMPlexSansThai`), Rust `check_ambient_python` & `render_ambient_video` commands with live progress, and `AmbientVideoDialog` UI (`src/components/AmbientVideoDialog.tsx`, `src-tauri/src/ambient.rs`) _(antigravity, 2026-12-09)_
 - [x] **T-064** — Sermon-Transcriber integration: Windows `nvidia/*/bin` CUDA DLL auto-discovery & `BatchedInferencePipeline` GPU profiles in `align.rs`/`AlignDialog`, plus block selection checkboxes and `export_audio_clips` (`src/lib/audio/clips.ts`, `src-tauri/src/clips.rs`, `src/components/ClipsDialog.tsx`) _(antigravity, 2026-12-09)_
