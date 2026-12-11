@@ -12,6 +12,15 @@ Rules for all agents:
 - [ ] **T-027** — Extracted WAV chunks are written to a timestamped dir under the system temp dir and never removed — every run leaks the whole audio track. Clean up after generation, or purge old `srt-editor/*` dirs at startup _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
 
 ## Pending
+- [ ] **T-073** — Audio Clips tab (`AudioClipsTab.tsx`): allow "End flush with next cue" (`จบชนท่อนถัดไป`) to apply to all selected clips at once in one click
+- [ ] **T-074** — Audio Clips tab (`AudioClipsTab.tsx`): `Ctrl`/`Shift`+click highlights clips first without toggling checkmarks; pressing `Spacebar` toggles check/uncheck for all highlighted clips at once
+- [ ] **T-075** — Unify top file buttons across all 3 tabs using Tab 1 (`Toolbar` `เปิดไฟล์สื่อ` / `เปิดไฟล์ SRT`) as the single canonical bar; remove duplicate audio/SRT pickers from Tab 2 (`AudioClipsTab`) and Tab 3 (`VideoTab`), keep tab-specific actions (e.g. Tab 3 photo picker), and merge `เลือกรูปภาพ...` + `ทั้งโฟลเดอร์รูป...` into a single multi-select photo button
+- [ ] **T-076** — Remove the app icon and version badge (`v0.5.3`) from `Toolbar.tsx`
+- [ ] **T-077** — Remove the top native menu bar (`File / Edit / Window / Help`) and rename the application/window title to `ws:nhws studio`
+- [ ] **T-069** — Video render speed optimization (`scripts/make_video.py`): convert `RGB -> YUV420p` on GPU (`PyTorch`) to halve pipe bandwidth (3.1 MB/frame instead of 6.2 MB/frame) + use a background writer thread (`Queue`) to overlap GPU rendering with `ffmpeg` encoding
+- [ ] **T-070** — Human-readable Thai Process Log (`ProcessPanel` / `VideoTab` / `make_video.py`): translate technical English/jargon log lines (e.g. `PyTorch CUDA`, `h264_nvenc`, `Lazy GPU subtitle cache`, `Progress`, `Waveform rendered`) into plain Thai for everyday users
+- [ ] **T-071** — Video render completion banner & "Open output folder" button in `VideoTab.tsx`: clearly indicate when rendering finishes and provide a one-click button to open the destination folder in Explorer
+- [ ] **T-072** — Prominent "Choose save folder" (`เลือกโฟลเดอร์เซฟไฟล์`) control in `VideoTab.tsx`: make the output directory selector much more visible/harder to overlook before rendering
 - [ ] **T-066** — Ambient Video Maker style controls in UI (`make_video.py`): expose font picker (`Sarabun` / `IBM Plex Sans Thai`), font size (`72 px`, active `1.045×`), active opacity (`0.72`) & glow (`0.38` / `10 px`), blur (`1.3 px` active, `1.3–3.2 px` inactive), portrait blend opacity (`0.85` / `0.82`) & contrast (`1.10×`), spacing (`12 px` line / `50–52 px` cue gap), scroll speed (`0.42 s`), wave lift (`5 px`), film grain (`4.0`), and FPS (`30`)
 - [ ] **T-062** — Auto-resolve token pricing from selected model & provider (using verified rates + `thoughtsTokenCount`) and update the budget/pricing UI so users don't have to enter rates manually
 - [ ] **T-063** — Forced Alignment: import existing `.txt` transcript + audio/video to align timestamps and generate `.srt` locally (via `faster-whisper` GPU or Whisper endpoint, 0 API tokens)
