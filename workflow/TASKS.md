@@ -7,7 +7,9 @@ Rules for all agents:
 4. Only one agent should own a task at a time — don't start a task already **In Progress**
 
 ## Experimental Work
-> **ทดลอง:** งาน T-068–T-077 เป็นการทดลองใช้งาน หากไม่เวิร์ค ผู้ใช้อาจย้อนกลับไปใช้โค้ดก่อนเริ่มชุดงานนี้ได้ ต้องรักษาจุดอ้างอิงก่อนเริ่มและหลีกเลี่ยงการทับการเปลี่ยนแปลงอื่นที่ไม่เกี่ยวข้อง
+> **ทดลอง:** งาน T-068–T-077 และ T-079–T-080 เป็นการทดลองใช้งาน หากไม่เวิร์ค ผู้ใช้อาจย้อนกลับไปใช้โค้ดก่อนเริ่มชุดงานนี้ได้ ต้องรักษาจุดอ้างอิงก่อนเริ่มและหลีกเลี่ยงการทับการเปลี่ยนแปลงอื่นที่ไม่เกี่ยวข้อง.
+> จุดอ้างอิงก่อน T-079 คือ HEAD `dc036c8` พร้อมการเปลี่ยนแปลง T-078 ใน worktree. T-079 มีสวิตช์ rollback ใน `scripts/make_video.py`; ปิด `RANDOMIZE_TRANSITION_LAYOUTS`, `RANDOMIZE_TRANSITION_MOTION` และ `RANDOMIZE_THEME_TIMING` เพื่อคืนลำดับ layout, เส้นทางการเคลื่อน และรอบสีที่ผูกกับ `cycleSecs` แบบเดิม โดยคงพฤติกรรม T-078 ไว้ — อย่า restore `make_video.py` ทั้งไฟล์.
+> T-080 สุ่มลำดับรูปหลังภาพปกต่อวิดีโอ; ปิด `RANDOMIZE_PHOTO_SEQUENCE` เพื่อคืนลำดับรูปที่เลือกไว้ โดยยังคงรูปปกเดิม.
 
 ## In Progress
 
@@ -43,6 +45,9 @@ Rules for all agents:
 - [ ] **T-038** — Resizable height for the player in the `top` layout (only width is resizable today)
 
 ## Done
+- [x] **T-080** — Keep the selected first photo as cover but randomize the remaining photo order per batch video _(copilot, 2026-12-11)_
+- [x] **T-079** — Randomize selected layout order and smooth transition motion; independently randomize theme color intervals (30–60s), with rollback switches _(copilot, 2026-12-11)_
+- [x] **T-078** — Use the first selected photo as the intro cover, then transition to the next photo when the first subtitle cue begins _(copilot, 2026-12-11)_
 - [x] **T-068** — Keep Ambient Video Maker rendering on CUDA when practical by lowering the fixed memory reserve and deriving a bounded lazy subtitle-sprite cache from free VRAM _(copilot, 2026-12-11)_
 - [x] **T-069** — Convert CUDA RGB frames to BT.709 YUV420p before piping to ffmpeg and overlap encoding with rendering using a bounded writer queue _(copilot, 2026-12-11)_
 - [x] **T-070** — Translate Ambient Video Maker renderer, cache, encoder, progress and completion logs into plain Thai _(copilot, 2026-12-11)_

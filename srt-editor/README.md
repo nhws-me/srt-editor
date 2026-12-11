@@ -12,6 +12,13 @@ dictionary segmenter. One-click **templates** apply a whole look, and the live
 preview matches the burn pixel for pixel with ffmpeg's libass rendering the final
 video.
 
+**Ambient Video Maker** builds a lyrics video from audio, subtitles and selected
+photos. The first photo remains the cover; the others are shuffled for each
+video. When multiple layouts are selected, their transition order is randomized
+per video, with a small random slide arc on each transition; background theme
+colors crossfade on independently randomized 30–60-second intervals, separate
+from the image/layout cycle.
+
 The interface itself is available in English and Thai (Settings › General).
 
 Built with Tauri v2 + React 19 + TypeScript, managed with bun.

@@ -12,6 +12,7 @@ Ports the visual engine of dhamma-player (https://luangpu.vercel.app/) to MP4:
 """
 
 import argparse
+from bisect import bisect_right
 import colorsys
 import json
 import math
@@ -30,6 +31,14 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+
+# Disable these to roll back T-079 without undoing the T-078 photo timing change.
+RANDOMIZE_TRANSITION_LAYOUTS = True
+RANDOMIZE_TRANSITION_MOTION = True
+RANDOMIZE_PHOTO_SEQUENCE = True
+RANDOMIZE_THEME_TIMING = True
+RANDOM_THEME_INTERVAL_MIN_SECS = 30.0
+RANDOM_THEME_INTERVAL_MAX_SECS = 60.0
 
 try:
     from PyQt6.QtCore import Qt
@@ -589,17 +598,95 @@ def resolve_theme(theme_name: str, photo_path: Path) -> dict:
     return THEMES["amber"]
 
 
+def build_theme_cycle_starts(theme: dict, duration: float) -> List[float]:
+    cycle_count = len(theme.get("cycle_palettes") or theme.get("cycle_keys") or [])
+    if cycle_count < 2:
+        return []
+
+    starts = [0.0]
+    while starts[-1] <= duration:
+        interval = random.uniform(
+            RANDOM_THEME_INTERVAL_MIN_SECS,
+            RANDOM_THEME_INTERVAL_MAX_SECS,
+        )
+        starts.append(starts[-1] + interval)
+    return starts
+
+
+def order_transition_layouts(
+    layouts: List[str],
+    rng: Optional[random.Random] = None,
+) -> List[str]:
+    ordered = list(layouts)
+    if RANDOMIZE_TRANSITION_LAYOUTS and len(ordered) > 1:
+        (rng or random).shuffle(ordered)
+    return ordered
+
+
+def transition_motion_shift(
+    alpha: float,
+    motion_offset: Tuple[float, float],
+) -> Tuple[int, int]:
+    envelope = 4.0 * alpha * (1.0 - alpha)
+    return (
+        int(round(motion_offset[0] * envelope)),
+        int(round(motion_offset[1] * envelope)),
+    )
+
+
+def random_transition_motion(width: int, height: int) -> Tuple[float, float]:
+    if not RANDOMIZE_TRANSITION_MOTION:
+        return (0.0, 0.0)
+    return (
+        random.uniform(-width * 0.025, width * 0.025),
+        random.uniform(-height * 0.025, height * 0.025),
+    )
+
+
+def order_photos_for_video(
+    photos: List[Path],
+    rng: Optional[random.Random] = None,
+) -> List[Path]:
+    ordered = list(photos)
+    if RANDOMIZE_PHOTO_SEQUENCE and len(ordered) > 1:
+        rest = ordered[1:]
+        (rng or random).shuffle(rest)
+        ordered = [ordered[0], *rest]
+    return ordered
+
+
+def _cycle_blend(frac: float) -> float:
+    blend = 0.0 if frac < 0.75 else (frac - 0.75) / 0.25
+    return blend * blend * (3.0 - 2.0 * blend)
+
+
+def _theme_cycle_indices(
+    theme: dict,
+    t: float,
+    cycle_secs: float,
+    item_count: int,
+) -> Tuple[int, int, float]:
+    starts = theme.get("cycle_starts")
+    if starts:
+        idx = min(bisect_right(starts, t) - 1, len(starts) - 2)
+        segment_start = starts[idx]
+        segment_end = starts[idx + 1]
+        frac = (t - segment_start) / (segment_end - segment_start)
+    else:
+        period = max(5.0, cycle_secs)
+        pos = (t / period) % item_count
+        idx = int(pos)
+        frac = pos - idx
+
+    blend = _cycle_blend(frac)
+    return idx % item_count, (idx + 1) % item_count, blend
+
+
 def theme_at_time(theme: dict, t: float, cycle_secs: float) -> Tuple[np.ndarray, List[np.ndarray]]:
     """Return (base_rgb, orbs_rgb_list) at time t; smoothly interpolates when cycle_keys or cycle_palettes is set."""
     palettes = theme.get("cycle_palettes")
     if palettes:
-        period = max(5.0, cycle_secs)
-        pos = (t / period) % len(palettes)
-        idx0 = int(pos)
-        idx1 = (idx0 + 1) % len(palettes)
-        frac = pos - idx0
-        blend = 0.0 if frac < 0.75 else (frac - 0.75) / 0.25
-        blend = blend * blend * (3.0 - 2.0 * blend)
+        idx0, idx1, blend = _theme_cycle_indices(theme, t, cycle_secs, len(palettes))
         t0, t1 = palettes[idx0], palettes[idx1]
         base = np.array(t0["base"], dtype=np.float32) * (1.0 - blend) + np.array(t1["base"], dtype=np.float32) * blend
         orbs = [
@@ -620,14 +707,7 @@ def theme_at_time(theme: dict, t: float, cycle_secs: float) -> Tuple[np.ndarray,
             np.array(t_only["base"], dtype=np.float32),
             [np.array(c, dtype=np.float32) for c in t_only["orbs"]],
         )
-    period = max(5.0, cycle_secs)
-    pos = (t / period) % len(keys)
-    idx0 = int(pos)
-    idx1 = (idx0 + 1) % len(keys)
-    frac = pos - idx0
-    # Smoothly crossfade during the last 25% of each period
-    blend = 0.0 if frac < 0.75 else (frac - 0.75) / 0.25
-    blend = blend * blend * (3.0 - 2.0 * blend)
+    idx0, idx1, blend = _theme_cycle_indices(theme, t, cycle_secs, len(keys))
     t0, t1 = THEMES[keys[idx0]], THEMES[keys[idx1]]
     base = np.array(t0["base"], dtype=np.float32) * (1.0 - blend) + np.array(t1["base"], dtype=np.float32) * blend
     orbs = [
@@ -2146,6 +2226,7 @@ def _render_layout_transition_gpu(
     bd_a: "AnimatedBackdrop",
     bd_b: "AnimatedBackdrop",
     alpha: float,
+    motion_offset: Tuple[float, float] = (0.0, 0.0),
 ):
     out = bg_t.clone()
     bd_a.ensure_gpu_overlay()
@@ -2155,8 +2236,9 @@ def _render_layout_transition_gpu(
     ax, ay, aw, ah = bd_a.photo_rect
     bx, by, bw, bh = bd_b.photo_rect
 
-    cur_x = int(round(ax + (bx - ax) * alpha))
-    cur_y = int(round(ay + (by - ay) * alpha))
+    motion_x, motion_y = transition_motion_shift(alpha, motion_offset)
+    cur_x = int(round(ax + (bx - ax) * alpha)) + motion_x
+    cur_y = int(round(ay + (by - ay) * alpha)) + motion_y
     cur_w = max(16, int(round(aw + (bw - aw) * alpha)))
     cur_h = max(16, int(round(ah + (bh - ah) * alpha)))
 
@@ -2173,7 +2255,7 @@ def _render_layout_transition_gpu(
         c_nchw = bd_a._card_img_t.permute(2, 0, 1).unsqueeze(0)
         card_a = F.interpolate(c_nchw, size=(cur_h + pad_a * 2, cur_w + pad_a * 2), mode="bilinear", align_corners=False).squeeze(0).permute(1, 2, 0)
         _gpu_composite_rgba(out, card_a, cur_x - pad_a, cur_y - pad_a, w_a)
-        _gpu_composite_rgba(out, bd_a._text_ov_t, int(round(tdx * alpha)), int(round(tdy * alpha)), w_a)
+        _gpu_composite_rgba(out, bd_a._text_ov_t, int(round(tdx * alpha)) + motion_x, int(round(tdy * alpha)) + motion_y, w_a)
 
     w_b = alpha
     if bd_b.layout == "blend":
@@ -2186,8 +2268,8 @@ def _render_layout_transition_gpu(
         _gpu_composite_rgba(
             out,
             bd_b._text_ov_t,
-            int(round(-tdx * (1.0 - alpha))),
-            int(round(-tdy * (1.0 - alpha))),
+            int(round(-tdx * (1.0 - alpha))) + motion_x,
+            int(round(-tdy * (1.0 - alpha))) + motion_y,
             w_b,
         )
 
@@ -2199,6 +2281,7 @@ def _render_layout_transition(
     bd_a: "AnimatedBackdrop",
     bd_b: "AnimatedBackdrop",
     alpha: float,
+    motion_offset: Tuple[float, float] = (0.0, 0.0),
 ) -> np.ndarray:
     """Morph/transform photo, card, and title/speaker smoothly between any two layouts."""
     out = bg_rgb_arr.astype(np.float32).copy()
@@ -2206,8 +2289,9 @@ def _render_layout_transition(
     bx, by, bw, bh = bd_b.photo_rect
 
     # Interpolated shared photo/card rect so every layout morphs & glides smoothly
-    cur_x = int(round(ax + (bx - ax) * alpha))
-    cur_y = int(round(ay + (by - ay) * alpha))
+    motion_x, motion_y = transition_motion_shift(alpha, motion_offset)
+    cur_x = int(round(ax + (bx - ax) * alpha)) + motion_x
+    cur_y = int(round(ay + (by - ay) * alpha)) + motion_y
     cur_w = max(16, int(round(aw + (bw - aw) * alpha)))
     cur_h = max(16, int(round(ah + (bh - ah) * alpha)))
 
@@ -2225,7 +2309,7 @@ def _render_layout_transition(
         card_a = bd_a.card_img.resize((cur_w + pad_a * 2, cur_h + pad_a * 2), Image.Resampling.BILINEAR)
         _composite_rgba_onto_rgb(out, card_a, cur_x - pad_a, cur_y - pad_a, w_a)
         if bd_a.text_overlay is not None:
-            _composite_rgba_onto_rgb(out, bd_a.text_overlay, int(round(tdx * alpha)), int(round(tdy * alpha)), w_a)
+            _composite_rgba_onto_rgb(out, bd_a.text_overlay, int(round(tdx * alpha)) + motion_x, int(round(tdy * alpha)) + motion_y, w_a)
 
     # Layer B (fading in while arriving from A's position/size into B's position/size)
     w_b = alpha
@@ -2239,8 +2323,8 @@ def _render_layout_transition(
             _composite_rgba_onto_rgb(
                 out,
                 bd_b.text_overlay,
-                int(round(-tdx * (1.0 - alpha))),
-                int(round(-tdy * (1.0 - alpha))),
+                int(round(-tdx * (1.0 - alpha)) + motion_x),
+                int(round(-tdy * (1.0 - alpha)) + motion_y),
                 w_b,
             )
 
@@ -2292,7 +2376,7 @@ def generate_video(
     inactive_opacity: float = 0.78,
     portrait_opacity: Optional[float] = None,
     intro_card: bool = False,
-    intro_cue: int = 2,
+    intro_cue: int = 1,
     photo_paths: Optional[List[Path]] = None,
 ):
     global _GPU_LAYOUT_ASSET_CACHE_LIMIT
@@ -2301,12 +2385,7 @@ def generate_video(
     _GPU_LAYOUT_ASSET_CACHE_LIMIT = 512 * 1024 * 1024
     raw_photos = photo_paths if photo_paths else [photo_path]
     first_photo = raw_photos[0]
-    if len(raw_photos) > 1:
-        rest_photos = list(raw_photos[1:])
-        random.shuffle(rest_photos)
-        photos_list = [first_photo, *rest_photos]
-    else:
-        photos_list = [first_photo]
+    photos_list = list(raw_photos)
     parts = [p.strip() for p in layout.split(",") if p.strip()]
     if len(parts) > 1:
         layout_pool = parts
@@ -2316,6 +2395,7 @@ def generate_video(
         layout_pool = ["card-left" if mode == "long" else "card-top"]
     else:
         layout_pool = [parts[0] if parts else "blend"]
+    layout_pool = order_transition_layouts(layout_pool)
 
     width, height, _, _, _, _, _ = layout_geometry(mode, layout_pool[0])
     base_pane_w = min(layout_geometry(mode, lay)[4] for lay in layout_pool)
@@ -2332,6 +2412,8 @@ def generate_video(
     print(f"[{mode}] Duration: {duration:.2f}s ({total_frames} frames @ {fps}fps), Cues: {len(cues)}, Layouts: {layout_pool}")
 
     theme = resolve_theme(theme_name, first_photo)
+    if RANDOMIZE_THEME_TIMING:
+        theme["cycle_starts"] = build_theme_cycle_starts(theme, duration)
     print(f"[{mode}] Initializing animated fluid backdrop (theme={theme['label']}, font={Path(font_path).name}, photos={len(photos_list)})...")
     slot_count = max(len(layout_pool), len(photos_list))
     slots = []
@@ -2347,7 +2429,11 @@ def generate_video(
         )
         slots.append((lay_name, bd, px, py, pw, ph, fy))
 
-    # Optional Intro Title Card shown until target cue starts, then morphs smoothly into slots[0]
+    transition_motions = [random_transition_motion(width, height) for _ in slots]
+    intro_motion = random_transition_motion(width, height)
+
+    # The first photo is the cover; move to the next photo when the intro reaches its cue.
+    intro_slot_idx = 1 if len(photos_list) > 1 else 0
     intro_bd: Optional[AnimatedBackdrop] = None
     intro_end = 0.0
     intro_trans_start = 0.0
@@ -2488,6 +2574,8 @@ def generate_video(
     writer.start()
     period = max(5.0, cycle_secs)
     fade_secs = min(2.4, period * 0.28)
+    cycle_start = intro_end if intro_bd is not None else 0.0
+    first_slot_idx = intro_slot_idx if intro_bd is not None else 0
 
     last_gpu_slot_idx: Optional[int] = None
     intro_released = False
@@ -2495,7 +2583,7 @@ def generate_video(
         for f_idx in range(total_frames):
             t = f_idx / fps
             if intro_bd is not None and t < intro_end:
-                _, bd_target, px_t, py_t, pw_t, ph_t, fy_t = slots[0]
+                _, bd_target, px_t, py_t, pw_t, ph_t, fy_t = slots[intro_slot_idx]
                 if t < intro_trans_start:
                     if use_gpu_render and intro_bd.gpu_ready:
                         frame_t = intro_bd.render_bg_gpu(t, cycle_secs)
@@ -2509,7 +2597,9 @@ def generate_video(
                     alpha = alpha * alpha * (3.0 - 2.0 * alpha)
                     if use_gpu_render and intro_bd.gpu_ready:
                         bg_t = intro_bd.render_bg_gpu(t, cycle_secs, apply_overlay=False)
-                        morphed_t = _render_layout_transition_gpu(bg_t, intro_bd, bd_target, alpha)
+                        morphed_t = _render_layout_transition_gpu(
+                            bg_t, intro_bd, bd_target, alpha, intro_motion,
+                        )
                         sub_t = composite_lyrics_gpu(
                             morphed_t.clone(),
                             layouts_by_w[pw_t], t, px_t, py_t, pw_t, ph_t, fy_t,
@@ -2519,7 +2609,9 @@ def generate_video(
                         frame_bytes = blended_t
                     else:
                         bg_only_arr = intro_bd.render_bg_arr(t, cycle_secs, apply_overlay=False)
-                        morphed_bg = _render_layout_transition(bg_only_arr, intro_bd, bd_target, alpha)
+                        morphed_bg = _render_layout_transition(
+                            bg_only_arr, intro_bd, bd_target, alpha, intro_motion,
+                        )
                         sub_arr = composite_lyrics_arr(
                             morphed_bg.copy(),
                             layouts_by_w[pw_t], t, px_t, py_t, pw_t, ph_t, fy_t,
@@ -2531,11 +2623,13 @@ def generate_video(
                 if intro_bd is not None and not intro_released:
                     intro_bd.release_gpu_overlay()
                     intro_released = True
-                slot_idx = int(t // period) % len(slots)
+                cycle_elapsed = max(0.0, t - cycle_start)
+                cycle_idx = int(cycle_elapsed // period)
+                slot_idx = (first_slot_idx + cycle_idx) % len(slots)
                 if last_gpu_slot_idx is not None and last_gpu_slot_idx != slot_idx:
                     slots[last_gpu_slot_idx][1].release_gpu_overlay()
                 last_gpu_slot_idx = slot_idx
-                within = t - int(t // period) * period
+                within = cycle_elapsed - cycle_idx * period
                 lay_a, bd_a, px_a, py_a, pw_a, ph_a, fy_a = slots[slot_idx]
                 if within >= period - fade_secs and t + fade_secs < duration:
                     alpha = (within - (period - fade_secs)) / fade_secs
@@ -2550,7 +2644,9 @@ def generate_video(
                     cur_layouts = layouts_by_w[pw_a if alpha < 0.5 else pw_b]
                     if use_gpu_render:
                         bg_t = bd_a.render_bg_gpu(t, cycle_secs, apply_overlay=False)
-                        morphed_t = _render_layout_transition_gpu(bg_t, bd_a, bd_b, alpha)
+                        morphed_t = _render_layout_transition_gpu(
+                            bg_t, bd_a, bd_b, alpha, transition_motions[slot_idx],
+                        )
                         frame_t = composite_lyrics_gpu(
                             morphed_t,
                             cur_layouts, t, cur_px, cur_py, cur_pw, cur_ph, cur_fy,
@@ -2559,7 +2655,9 @@ def generate_video(
                         frame_bytes = frame_t
                     else:
                         bg_only_arr = bd_a.render_bg_arr(t, cycle_secs, apply_overlay=False)
-                        morphed_bg = _render_layout_transition(bg_only_arr, bd_a, bd_b, alpha)
+                        morphed_bg = _render_layout_transition(
+                            bg_only_arr, bd_a, bd_b, alpha, transition_motions[slot_idx],
+                        )
                         frame_arr = composite_lyrics_arr(
                             morphed_bg,
                             cur_layouts, t, cur_px, cur_py, cur_pw, cur_ph, cur_fy,
@@ -2651,7 +2749,7 @@ def main():
     parser.add_argument("--out-name", default="", help="Custom output filename stem (without extension)")
     parser.add_argument("--suffix", default="", help="Optional filename suffix (e.g. _v3)")
     parser.add_argument("--intro-card", action="store_true", help="Show centered intro title card before target cue, then morph into content layout")
-    parser.add_argument("--intro-cue", type=int, default=2, choices=[1, 2, 3], help="Cue number (1, 2, or 3) to transition from intro card into content")
+    parser.add_argument("--intro-cue", type=int, default=1, choices=[1, 2, 3], help="Cue number (1, 2, or 3) to transition from intro card into content")
     args = parser.parse_args()
 
     audio_path = Path(args.audio)
@@ -2669,6 +2767,8 @@ def main():
             raise FileNotFoundError("No photos found in 02_luangpu_photos")
         photo_path = random.choice(photos)
         photo_paths = [photo_path]
+    photo_paths = order_photos_for_video(photo_paths)
+    photo_path = photo_paths[0]
 
     if args.srt:
         srt_path = Path(args.srt)

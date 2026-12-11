@@ -206,7 +206,7 @@ pub async fn render_ambient_video(
             }
             if intro_card.unwrap_or(false) {
                 cmd.args(["--intro-card"]);
-                let cue = intro_cue.unwrap_or(2).clamp(1, 3);
+                let cue = intro_cue.unwrap_or(1).clamp(1, 3);
                 cmd.args(["--intro-cue", &cue.to_string()]);
             }
 

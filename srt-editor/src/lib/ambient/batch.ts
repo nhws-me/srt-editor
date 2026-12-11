@@ -60,46 +60,13 @@ export function linkSrtToVideoItem(
   );
 }
 
-/** Pick photo for item index `idx`: exact stem match if present, else rotate through pool. */
-export function pickPhotoForIndex(
-  mediaPath: string,
-  idx: number,
-  singlePhoto: string,
-  photoPool: string[],
-): string {
-  if (photoPool.length > 0) {
-    const stem =
-      mediaPath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "").toLowerCase() ??
-      "";
-    const exact = photoPool.find((p) => {
-      const pStem =
-        p.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "").toLowerCase() ?? "";
-      return pStem === stem;
-    });
-    if (exact) return exact;
-    return photoPool[idx % photoPool.length];
-  }
-  return singlePhoto;
-}
-
 /**
- * Build a `|`-separated photo list for `make_video.py`: keeps the matched/pinned
- * first photo at index 0, and shuffles all remaining photos from `photoPool`.
+ * Build an ordered `|`-separated photo list for `make_video.py`, shared by every
+ * item in the batch.
  */
 export function buildBatchPhotoList(
-  mediaPath: string,
-  idx: number,
   singlePhoto: string,
   photoPool: string[],
-  rng: () => number = Math.random,
 ): string {
-  const first = pickPhotoForIndex(mediaPath, idx, singlePhoto, photoPool);
-  if (!first) return "";
-  if (photoPool.length <= 1) return first;
-  const rest = photoPool.filter((p) => p !== first);
-  for (let i = rest.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [rest[i], rest[j]] = [rest[j], rest[i]];
-  }
-  return [first, ...rest].join("|");
+  return photoPool.length > 0 ? photoPool.join("|") : singlePhoto;
 }

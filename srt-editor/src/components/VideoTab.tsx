@@ -587,12 +587,7 @@ export function VideoTab() {
           if (useAppStore.getState().videoStopRequested) break;
           const cur = selectedBatch[i];
           const stem = fileStem(cur.path);
-          const chosenPhoto = buildBatchPhotoList(
-            cur.path,
-            i,
-            batchPhotoSingle,
-            batchPhotoPool,
-          );
+          const chosenPhoto = buildBatchPhotoList(batchPhotoSingle, batchPhotoPool);
           activeBatchLabel = `[${i + 1}/${selectedBatch.length}] ${cur.name}`;
           setVideoField({
             videoProgress: { pct: 0, label: activeBatchLabel },

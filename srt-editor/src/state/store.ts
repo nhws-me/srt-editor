@@ -453,7 +453,7 @@ export const useAppStore = create<AppState>((set) => ({
   videoStyle1x1: DEFAULT_SHORT_STYLE,
   videoStyle9x16: DEFAULT_SHORT_STYLE,
   videoIntroCard: true,
-  videoIntroCue: 2,
+  videoIntroCue: 1,
   videoFont: "sarabun",
   videoCycleSecs: 45,
   videoEncoder: "auto",

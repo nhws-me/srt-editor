@@ -466,7 +466,7 @@ export const en = {
   "ambient.step2": "2. Background Photo",
   "ambient.step3": "3. Video Size",
   "ambient.step4": "4. Layout & Color Theme",
-  "ambient.cycleSecs": "Switch every:",
+  "ambient.cycleSecs": "Image/layout changes every:",
   "ambient.step5": "5. Speed & Titles (optional)",
   "ambient.encAuto": "Encoder: Auto (NVIDIA GPU if available)",
   "ambient.encNvenc": "Encoder: NVIDIA GPU (NVENC — Fastest)",

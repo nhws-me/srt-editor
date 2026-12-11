@@ -3,7 +3,6 @@ import {
   buildBatchPhotoList,
   buildBatchVideoItems,
   linkSrtToVideoItem,
-  pickPhotoForIndex,
 } from "./batch";
 import type { ScannedMedia } from "../batch/queue";
 
@@ -44,20 +43,11 @@ describe("batch video helpers", () => {
     expect(linked[1].selected).toBe(true);
   });
 
-  it("rotates photos or matches by stem", () => {
-    const pool = ["C:/p/a.jpg", "C:/p/ep02.png"];
-    expect(pickPhotoForIndex("C:/dir/ep01.mp3", 0, "", pool)).toBe("C:/p/a.jpg");
-    expect(pickPhotoForIndex("C:/dir/ep02.mp3", 0, "", pool)).toBe(
-      "C:/p/ep02.png",
+  it("preserves the selected photo order for each batch output", () => {
+    const pool = ["C:/p/a.jpg", "C:/p/b.jpg", "C:/p/c.jpg"];
+    expect(buildBatchPhotoList("", pool)).toBe(
+      "C:/p/a.jpg|C:/p/b.jpg|C:/p/c.jpg",
     );
-  });
-
-  it("keeps matched first photo and shuffles remaining pool photos", () => {
-    const pool = ["C:/p/a.jpg", "C:/p/b.jpg", "C:/p/ep02.png", "C:/p/c.jpg"];
-    const out = buildBatchPhotoList("C:/dir/ep02.mp3", 0, "", pool, () => 0.1);
-    const parts = out.split("|");
-    expect(parts[0]).toBe("C:/p/ep02.png");
-    expect(parts).toHaveLength(4);
-    expect(new Set(parts)).toEqual(new Set(pool));
+    expect(buildBatchPhotoList("C:/p/cover.jpg", [])).toBe("C:/p/cover.jpg");
   });
 });

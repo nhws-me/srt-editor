@@ -456,7 +456,7 @@ export const th: Dict = {
   "ambient.step2": "2. เลือกรูปภาพประกอบ",
   "ambient.step3": "3. เลือกขนาดวิดีโอ",
   "ambient.step4": "4. เลือกรูปแบบเลย์เอาต์ & โทนสี",
-  "ambient.cycleSecs": "เปลี่ยนสลับทุกๆ:",
+  "ambient.cycleSecs": "สลับรูป/เลย์เอาต์ทุกๆ:",
   "ambient.step5": "5. ความเร็ว & ชื่อเรื่อง (ไม่บังคับ)",
   "ambient.encAuto": "การเข้ารหัส: อัตโนมัติ (ใช้การ์ดจอ NVIDIA ถ้ามี)",
   "ambient.encNvenc": "การเข้ารหัส: การ์ดจอ NVIDIA (NVENC เร็วมาก)",
