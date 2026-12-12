@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { openPath as openSystemPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import {
   CheckCircle2,
@@ -562,16 +562,6 @@ export function VideoTab() {
   const stopRender = async () => {
     setVideoField({ videoStopping: true, videoStopRequested: true });
     await invoke("cancel_ambient_video").catch(() => {});
-  };
-
-  const openRenderedFile = async (path: string) => {
-    try {
-      await openSystemPath(path);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      appendLog(`Could not open rendered video ${path}: ${message}`, "err");
-      toast.err(message);
-    }
   };
 
   const renderVideo = async () => {
@@ -1257,9 +1247,6 @@ export function VideoTab() {
               <CheckCircle2 size={18} style={{ color: "var(--ok)" }} />{" "}
               สร้างวิดีโอเสร็จเรียบร้อยแล้ว!
             </h2>
-            <p style={{ margin: "6px 0 12px" }}>
-              ต้องการเปิดดูไฟล์วิดีโอที่สร้างเสร็จเลยไหม?
-            </p>
             <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 240, overflowY: "auto" }}>
               {completedFiles.map((file) => (
                 <div
@@ -1277,13 +1264,6 @@ export function VideoTab() {
                   <span style={{ flex: 1, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={file}>
                     {file.split(/[\\/]/).pop()}
                   </span>
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => void openRenderedFile(file)}
-                  >
-                    ▶ เปิดดูไฟล์
-                  </button>
                   <button
                     type="button"
                     onClick={() => void revealItemInDir(file)}

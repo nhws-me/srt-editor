@@ -28,7 +28,7 @@ import { BlockList } from "./components/BlockList";
 import { AlignPanel } from "./components/AlignPanel";
 import { AudioClipsTab } from "./components/AudioClipsTab";
 import { VideoTab, VideoTabActions } from "./components/VideoTab";
-import { BatchDialog } from "./components/BatchDialog";
+import { BatchAlignDialog } from "./components/BatchAlignDialog";
 import { FindReplaceBar } from "./components/FindReplaceBar";
 import { TimingDialog } from "./components/TimingDialog";
 import { Splitter } from "./components/Splitter";
@@ -65,7 +65,7 @@ function App() {
   const [dragging, setDragging] = useState(false);
   const [showFind, setShowFind] = useState(false);
   const [showTiming, setShowTiming] = useState(false);
-  const [showBatch, setShowBatch] = useState(false);
+  const [showBatchAlign, setShowBatchAlign] = useState(false);
   const t = useT();
 
   // ⌘F opens find & replace; ⌘Z / ⇧⌘Z (and Ctrl+Y) step the block history.
@@ -267,7 +267,7 @@ function App() {
                 <button onClick={pickTranscript}>
                   <FileText size={14} /> {t("align.importTxt")}
                 </button>
-                <button onClick={() => setShowBatch(true)}>
+                <button onClick={() => setShowBatchAlign(true)}>
                   <FolderOpen size={14} /> {t("batch.openFolder")}
                 </button>
               </>
@@ -341,7 +341,12 @@ function App() {
             <VideoTab />
           )}
         </div>
-        {showBatch && <BatchDialog onClose={() => setShowBatch(false)} />}
+        {showBatchAlign && (
+          <BatchAlignDialog
+            open
+            onClose={() => setShowBatchAlign(false)}
+          />
+        )}
         {showProcessPanel && (
           <>
             <Splitter

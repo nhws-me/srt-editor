@@ -33,6 +33,7 @@ import {
 } from "../lib/budget/usage";
 import {
   DEFAULT_BATCH_OPTIONS,
+  type BatchItem,
   type BatchOptions,
 } from "../lib/batch/queue";
 import {
@@ -253,6 +254,13 @@ interface AppState {
   alignRunning: boolean;
   alignProgress: { pct: number; label: string } | null;
   subtitlePath: string | null;
+  batchItems: BatchItem[];
+  batchRunning: boolean;
+  batchStopping: boolean;
+  batchStartRequested: boolean;
+  batchAlignItems: import("../lib/align/batch").BatchAlignItem[];
+  batchAlignRunning: boolean;
+  batchAlignStopping: boolean;
   videoAudioPath: string;
   videoPhotoPath: string;
   videoPhotoPaths: string[];
@@ -314,6 +322,20 @@ interface AppState {
   setAlignRunning: (v: boolean) => void;
   setAlignProgress: (p: { pct: number; label: string } | null) => void;
   setSubtitlePath: (path: string | null) => void;
+  setBatchField: (
+    patch: Partial<
+      Pick<
+        AppState,
+        | "batchItems"
+        | "batchRunning"
+        | "batchStopping"
+        | "batchStartRequested"
+        | "batchAlignItems"
+        | "batchAlignRunning"
+        | "batchAlignStopping"
+      >
+    >,
+  ) => void;
   setVideoField: (
     patch: Partial<
       Pick<
@@ -438,13 +460,20 @@ export const useAppStore = create<AppState>((set) => ({
   alignRunning: false,
   alignProgress: null,
   subtitlePath: null,
+  batchItems: [],
+  batchRunning: false,
+  batchStopping: false,
+  batchStartRequested: false,
+  batchAlignItems: [],
+  batchAlignRunning: false,
+  batchAlignStopping: false,
   videoAudioPath: "",
   videoPhotoPath: "",
   videoPhotoPaths: [],
   videoUse16x9: true,
-  videoUse1x1: false,
-  videoUse9x16: false,
-  videoLayouts16x9: ["blend", "card-left", "card-right"],
+  videoUse1x1: true,
+  videoUse9x16: true,
+  videoLayouts16x9: ["blend", "card-left", "card-right", "card-top", "mini-top"],
   videoLayouts1x1: ["blend", "card-top", "mini-top"],
   videoLayouts9x16: ["blend", "card-top", "mini-top"],
   videoThemes16x9: ["procedural"],
@@ -512,6 +541,7 @@ export const useAppStore = create<AppState>((set) => ({
   setAlignRunning: (alignRunning) => set({ alignRunning }),
   setAlignProgress: (alignProgress) => set({ alignProgress }),
   setSubtitlePath: (subtitlePath) => set({ subtitlePath }),
+  setBatchField: (patch) => set(patch),
   setVideoField: (patch) => set(patch),
   // Starting a run clears any stop left over from the previous one.
   setTranslating: (translating) =>

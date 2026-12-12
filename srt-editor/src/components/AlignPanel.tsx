@@ -15,7 +15,7 @@ import {
 import { useAppStore } from "../state/store";
 import { useT } from "../state/useT";
 import { toast } from "../state/toasts";
-import { saveTextFile } from "../lib/audio/tauri";
+import { readTextFile, saveTextFile } from "../lib/audio/tauri";
 import { blocksToSrt } from "../lib/srt/generate";
 import { parseTranscriptLines } from "../lib/align/align";
 import {
@@ -47,14 +47,19 @@ export function AlignPanel() {
   const setRunning = useAppStore((s) => s.setAlignRunning);
   const progress = useAppStore((s) => s.alignProgress);
   const setProgress = useAppStore((s) => s.setAlignProgress);
+  const batchAlignItems = useAppStore((s) => s.batchAlignItems);
+  const batchAlignRunning = useAppStore((s) => s.batchAlignRunning);
+  const setBatchField = useAppStore((s) => s.setBatchField);
   const t = useT();
 
   const [expanded, setExpanded] = useState(true);
   const [showGlossary, setShowGlossary] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [savedSrtModalPath, setSavedSrtModalPath] = useState<string | null>(null);
-  const [activeRun, setActiveRun] = useState<"align" | "api" | null>(null);
+  const [activeRun, setActiveRun] = useState<"align" | "api" | "batchAlign" | null>(null);
+  const [showApiKey, setShowApiKey] = useState(false);
   const apiStopRef = useRef(false);
+  const batchAlignStopRef = useRef(false);
   const [alignSettings, setAlignSettings] = useState<AlignmentSettings>(
     settings.alignment,
   );
@@ -66,6 +71,9 @@ export function AlignPanel() {
   const maxChars = alignSettings.maxCharsPerCue ?? 70;
   const linesCount = parseTranscriptLines(transcript, maxChars).length;
   const currentProfile = matchGpuProfile(alignSettings);
+  const batchPendingCount = batchAlignItems.filter(
+    (item) => item.status === "pending",
+  ).length;
 
   const updateAlign = (patch: Partial<AlignmentSettings>) => {
     setAlignSettings((prev) => ({ ...prev, ...patch }));
@@ -168,8 +176,126 @@ export function AlignPanel() {
     }
   };
 
+  const runBatchAlign = async () => {
+    const targets = batchAlignItems.filter(
+      (item) => item.selected && item.hasTxt,
+    );
+    if (targets.length === 0 || running || batchAlignRunning) return;
+
+    batchAlignStopRef.current = false;
+    setActiveRun("batchAlign");
+    setRunning(true);
+    setGenerating(true);
+    setBatchField({ batchAlignRunning: true, batchAlignStopping: false });
+    let doneCount = 0;
+    let errorCount = 0;
+
+    for (let i = 0; i < batchAlignItems.length; i++) {
+      if (batchAlignStopRef.current) break;
+      const item = batchAlignItems[i];
+      if (!item.selected || !item.hasTxt) continue;
+
+      doneCount > 0
+        ? setProgress({
+            pct: Math.round((doneCount / targets.length) * 100),
+            label: `กำลังจัดเวลาทั้งโฟลเดอร์ ${doneCount}/${targets.length}: ${item.name}`,
+          })
+        : setProgress({
+            pct: 0,
+            label: `กำลังจัดเวลาทั้งโฟลเดอร์ 0/${targets.length}: ${item.name}`,
+          });
+
+      setBatchField({
+        batchAlignItems: batchAlignItems.map((it, idx) =>
+          idx === i
+            ? { ...it, status: "running", pct: 0, error: undefined }
+            : it,
+        ),
+      });
+
+      appendLog(
+        `กำลังจัดเวลาทั้งโฟลเดอร์ ${doneCount + 1}/${targets.length}: ${item.name}`,
+        "run",
+      );
+
+      try {
+        const transcriptText = await readTextFile(item.txtPath);
+        const blocks = await runForcedAlignment(
+          item.path,
+          transcriptText,
+          alignSettings,
+          {
+            log: (msg, status) =>
+              appendLog(`[Batch ${item.name}] ${msg}`, status),
+            onProgress: (p) => {
+              setProgress({
+                pct: p.pct,
+                label: `กำลังจัดเวลาทั้งโฟลเดอร์ ${doneCount}/${targets.length}: ${item.name} (${p.pct}%)`,
+              });
+            },
+          },
+        );
+        await saveTextFile(item.srtPath, blocksToSrt(blocks));
+        doneCount++;
+        setBatchField({
+          batchAlignItems: batchAlignItems.map((it, idx) =>
+            idx === i
+              ? {
+                  ...it,
+                  status: "done",
+                  pct: 100,
+                  hasSrt: true,
+                  blocksCount: blocks.length,
+                }
+              : it,
+          ),
+        });
+        setProgress({
+          pct: Math.round((doneCount / targets.length) * 100),
+          label: `กำลังจัดเวลาทั้งโฟลเดอร์ ${doneCount}/${targets.length}: ${item.name}`,
+        });
+        appendLog(
+          `[Batch ${doneCount}/${targets.length}] Saved ${item.srtPath} (${blocks.length} blocks)`,
+          "ok",
+        );
+      } catch (e) {
+        errorCount++;
+        const msg = e instanceof Error ? e.message : String(e);
+        setBatchField({
+          batchAlignItems: batchAlignItems.map((it, idx) =>
+            idx === i
+              ? { ...it, status: "error", error: msg, pct: 0 }
+              : it,
+          ),
+        });
+        appendLog(
+          `[Batch ${doneCount + errorCount}/${targets.length}] Failed ${item.name}: ${msg}`,
+          "err",
+        );
+      }
+    }
+
+    setActiveRun(null);
+    setRunning(false);
+    setGenerating(false);
+    setProgress(null);
+    setBatchField({ batchAlignRunning: false, batchAlignStopping: false });
+    appendLog(
+      `Batch alignment finished: ${doneCount}/${targets.length} done, ${errorCount} failed`,
+      errorCount > 0 ? "err" : "ok",
+    );
+  };
+
   const runApiTranscription = async () => {
     if (!mediaPath || running) return;
+    if (
+      settings.transcription.provider !== "acp" &&
+      settings.transcription.apiKey.trim() === ""
+    ) {
+      setShowApiKey(true);
+      toast.err(t("align.enterApiKey"));
+      return;
+    }
     apiStopRef.current = false;
     setActiveRun("api");
     setRunning(true);
@@ -224,6 +350,18 @@ export function AlignPanel() {
       appendLog(t("align.stopRequested"), "info");
       return;
     }
+    if (activeRun === "batchAlign") {
+      batchAlignStopRef.current = true;
+      setBatchField({ batchAlignStopping: true });
+      try {
+        await cancelAlignment();
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        appendLog(`Could not stop batch alignment: ${message}`, "err");
+      }
+      appendLog(t("align.stopRequested"), "info");
+      return;
+    }
     if (activeRun === "align") {
       try {
         await cancelAlignment();
@@ -255,27 +393,6 @@ export function AlignPanel() {
 
       {expanded && (
         <div className="align-panel-body">
-          <textarea
-            className="align-textarea"
-            rows={5}
-            value={transcript}
-            onChange={(e) => setTranscript(e.target.value)}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              const file = Array.from(e.dataTransfer?.files ?? []).find((f) =>
-                /\.txt$/i.test(f.name),
-              );
-              if (!file) return;
-              e.preventDefault();
-              void file.text().then((content) => {
-                setTranscript(content);
-                toast.ok(`นำเข้าไฟล์บทพูด: ${file.name}`);
-              });
-            }}
-            placeholder={t("align.transcriptPlaceholder")}
-            disabled={running}
-          />
-
           <div className="align-simple-row">
             <label className="align-profile-label">
               <span>{t("align.gpuProfile")}</span>
@@ -360,22 +477,35 @@ export function AlignPanel() {
             <span className="spacer" />
             <button
               type="button"
-              className={activeRun === "align" ? "danger" : "primary"}
-              onClick={activeRun === "align" ? stopRun : runAlign}
+              className={activeRun === "align" || activeRun === "batchAlign" ? "danger" : "primary"}
+              onClick={
+                activeRun === "batchAlign"
+                  ? stopRun
+                  : batchPendingCount > 0
+                  ? () => void runBatchAlign()
+                  : activeRun === "align"
+                    ? stopRun
+                    : runAlign
+              }
               disabled={
+                batchAlignRunning && activeRun !== "batchAlign" ||
                 activeRun === "api" ||
-                (!mediaPath && activeRun !== "align") ||
-                (activeRun !== "align" && linesCount === 0)
+                (!mediaPath &&
+                  batchPendingCount === 0 &&
+                  activeRun !== "align") ||
+                (batchPendingCount === 0 &&
+                  activeRun !== "align" &&
+                  linesCount === 0)
               }
             >
-              {activeRun === "align" ? (
+              {activeRun === "align" || activeRun === "batchAlign" ? (
                 <Square size={13} />
               ) : running ? (
                 <Loader2 size={14} className="spin" />
               ) : (
                 <Play size={14} />
               )}
-              {activeRun === "align"
+              {activeRun === "align" || activeRun === "batchAlign"
                 ? t("toolbar.stop")
                 : running
                   ? `${t("align.running")} ${progress ? `${progress.pct}%` : ""}`
@@ -384,7 +514,21 @@ export function AlignPanel() {
             <button
               type="button"
               className={activeRun === "api" ? "danger" : "primary"}
-              onClick={activeRun === "api" ? stopRun : runApiTranscription}
+              onClick={
+                activeRun === "api"
+                  ? stopRun
+                  : () => {
+                      if (
+                        settings.transcription.provider !== "acp" &&
+                        settings.transcription.apiKey.trim() === ""
+                      ) {
+                        setShowApiKey(true);
+                        toast.err(t("align.enterApiKey"));
+                        return;
+                      }
+                      void runApiTranscription();
+                    }
+              }
               disabled={
                 activeRun === "align" ||
                 (!mediaPath && activeRun !== "api")
@@ -403,6 +547,47 @@ export function AlignPanel() {
                 : t("align.transcribeApi")}
             </button>
           </div>
+
+          {showApiKey && (
+            <div className="align-api-key-row">
+              <label>
+                <span>{t("settings.apiKey")}</span>
+                <input
+                  type="password"
+                  value={settings.transcription.apiKey}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(e) => {
+                    void saveSettings({
+                      ...settings,
+                      transcription: {
+                        ...settings.transcription,
+                        apiKey: e.target.value,
+                      },
+                    });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && settings.transcription.apiKey.trim()) {
+                      setShowApiKey(false);
+                      void runApiTranscription();
+                    }
+                  }}
+                  disabled={running}
+                />
+              </label>
+              <button
+                type="button"
+                className="primary"
+                disabled={running || settings.transcription.apiKey.trim() === ""}
+                onClick={() => {
+                  setShowApiKey(false);
+                  void runApiTranscription();
+                }}
+              >
+                {t("align.transcribeApi")}
+              </button>
+            </div>
+          )}
 
           {checkMsg && (
             <div className={checkMsg.ok ? "form-ok" : "form-error"}>

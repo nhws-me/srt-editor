@@ -1,23 +1,16 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   CheckCircle2,
   FolderOpen,
   Link2,
-  Loader2,
-  Play,
-  Square,
   X,
   XCircle,
 } from "lucide-react";
 import { useAppStore } from "../state/store";
 import { useT } from "../state/useT";
 import { toast } from "../state/toasts";
-import { readTextFile, saveTextFile } from "../lib/audio/tauri";
-import { blocksToSrt } from "../lib/srt/generate";
-import { runForcedAlignment } from "../lib/pipeline/align";
-import { playAlignNotificationSound } from "../lib/align/notify";
 import {
   buildBatchAlignItems,
   linkTxtToItem,
@@ -29,24 +22,18 @@ import {
 
 export function BatchAlignDialog({
   open,
-  onOpen,
   onClose,
 }: {
   open: boolean;
-  onOpen: () => void;
   onClose: () => void;
 }) {
-  const settings = useAppStore((s) => s.settings);
-  const appendLog = useAppStore((s) => s.appendLog);
   const t = useT();
 
   const [folder, setFolder] = useState("");
   const [recursive, setRecursive] = useState(false);
+  const [skipExistingSrt, setSkipExistingSrt] = useState(true);
   const [items, setItems] = useState<BatchAlignItem[]>([]);
   const [unmatchedTxts, setUnmatchedTxts] = useState<UnmatchedTxt[]>([]);
-  const [running, setRunning] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const stopRef = useRef(false);
 
   const pickFolder = async (overrideRecursive?: boolean) => {
     const picked = folder
@@ -60,7 +47,7 @@ export function BatchAlignDialog({
     try {
       const scan = await scanAlignFolder(dir, rec);
       setFolder(dir);
-      setItems(buildBatchAlignItems(scan.media));
+      setItems(buildBatchAlignItems(scan.media, skipExistingSrt));
       setUnmatchedTxts(scan.unmatchedTxts);
     } catch (e) {
       toast.err(e instanceof Error ? e.message : String(e));
@@ -96,113 +83,18 @@ export function BatchAlignDialog({
     setUnmatchedTxts((prev) => prev.filter((u) => u.path !== picked));
   };
 
-  const runBatch = async () => {
-    const targets = items.filter((it) => it.selected && it.hasTxt);
-    if (targets.length === 0 || running) return;
-
-    stopRef.current = false;
-    setStopping(false);
-    setRunning(true);
-
-    let doneCount = 0;
-    let errCount = 0;
-
-    for (let i = 0; i < items.length; i++) {
-      if (stopRef.current) break;
-      const cur = items[i];
-      if (!cur.selected || !cur.hasTxt) continue;
-
-      setItems((prev) =>
-        prev.map((it, idx) =>
-          idx === i ? { ...it, status: "running", pct: 0, error: undefined } : it,
-        ),
-      );
-
-      try {
-        const transcriptText = await readTextFile(cur.txtPath);
-        const blocks = await runForcedAlignment(
-          cur.path,
-          transcriptText,
-          settings.alignment,
-          {
-            log: (msg, status) => appendLog(`[Batch ${cur.name}] ${msg}`, status),
-            onProgress: (p) => {
-              setItems((prev) =>
-                prev.map((it, idx) =>
-                  idx === i ? { ...it, pct: p.pct } : it,
-                ),
-              );
-            },
-          },
-        );
-        await saveTextFile(cur.srtPath, blocksToSrt(blocks));
-        doneCount++;
-        setItems((prev) =>
-          prev.map((it, idx) =>
-            idx === i
-              ? {
-                  ...it,
-                  status: "done",
-                  pct: 100,
-                  hasSrt: true,
-                  blocksCount: blocks.length,
-                }
-              : it,
-          ),
-        );
-        appendLog(`[Batch] Saved ${cur.srtPath} (${blocks.length} blocks)`, "ok");
-      } catch (e) {
-        errCount++;
-        const msg = e instanceof Error ? e.message : String(e);
-        setItems((prev) =>
-          prev.map((it, idx) =>
-            idx === i ? { ...it, status: "error", error: msg } : it,
-          ),
-        );
-        appendLog(`[Batch] Failed ${cur.name}: ${msg}`, "err");
-      }
-    }
-
-    setRunning(false);
-    setStopping(false);
-    if ((settings.alignment.notifySound ?? true) && doneCount > 0) {
-      playAlignNotificationSound();
-    }
-    toast.ok(
-      t("batchAlign.finished", { done: doneCount, error: errCount }),
-    );
+  const confirmSelection = () => {
+    useAppStore.getState().setBatchField({
+      batchAlignItems: items,
+      batchAlignRunning: false,
+      batchAlignStopping: false,
+    });
+    onClose();
   };
 
   const summary = summarizeBatchAlign(items);
 
-  if (!open && !running) {
-    return null;
-  }
-
-  if (!open && running) {
-    return (
-      <div className="bg-progress-pill">
-        <Loader2 size={14} className="spin" />
-        <span>
-          กำลังจัดเวลาทั้งโฟลเดอร์ ({summary.done}/{summary.selected || summary.total})
-        </span>
-        <button type="button" onClick={onOpen}>
-          เปิดดู
-        </button>
-        <button
-          type="button"
-          className="danger"
-          disabled={stopping}
-          onClick={() => {
-            stopRef.current = true;
-            setStopping(true);
-          }}
-        >
-          {stopping ? t("toolbar.stopping") : t("toolbar.stop")}
-        </button>
-      </div>
-    );
-  }
+  if (!open) return null;
 
   return (
     <div
@@ -227,14 +119,13 @@ export function BatchAlignDialog({
         </header>
 
         <div className="align-top-row">
-          <button onClick={() => pickFolder()} disabled={running}>
+          <button onClick={() => pickFolder()}>
             <FolderOpen size={14} /> {t("batchAlign.pickFolder")}
           </button>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
             <input
               type="checkbox"
               checked={recursive}
-              disabled={running}
               onChange={(e) => {
                 const next = e.target.checked;
                 setRecursive(next);
@@ -242,6 +133,24 @@ export function BatchAlignDialog({
               }}
             />
             {t("batch.recursive")}
+          </label>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+            <input
+              type="checkbox"
+              checked={skipExistingSrt}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setSkipExistingSrt(next);
+                setItems((prev) =>
+                  prev.map((it) =>
+                    it.hasTxt
+                      ? { ...it, selected: next ? !it.hasSrt : true }
+                      : { ...it, selected: false },
+                  ),
+                );
+              }}
+            />
+            {t("batch.skipExisting")}
           </label>
           <span className="spacer" />
           {folder && (
@@ -262,10 +171,10 @@ export function BatchAlignDialog({
               })}
             </span>
             <div style={{ display: "flex", gap: 6 }}>
-              <button onClick={selectAllMatched} disabled={running}>
+              <button onClick={selectAllMatched}>
                 {t("clips.selectAll")}
               </button>
-              <button onClick={clearAll} disabled={running}>
+              <button onClick={clearAll}>
                 {t("clips.clearSelection")}
               </button>
             </div>
@@ -300,7 +209,7 @@ export function BatchAlignDialog({
                 <input
                   type="checkbox"
                   checked={it.selected}
-                  disabled={!it.hasTxt || running}
+                  disabled={!it.hasTxt}
                   onChange={() => toggleItem(it.path)}
                 />
                 <div className="batch-align-info">
@@ -322,7 +231,7 @@ export function BatchAlignDialog({
                   )}
                 </div>
 
-                {!it.hasTxt && !running && (
+                {!it.hasTxt && (
                   <button
                     type="button"
                     onClick={() => pickTxtForItem(it.path)}
@@ -333,11 +242,6 @@ export function BatchAlignDialog({
                 )}
 
                 <span className="batch-align-status">
-                  {it.status === "running" && (
-                    <span className="form-ok">
-                      <Loader2 size={13} className="spin" /> {it.pct}%
-                    </span>
-                  )}
                   {it.status === "done" && (
                     <span className="form-ok">
                       <CheckCircle2 size={13} /> {it.blocksCount} blocks
@@ -355,31 +259,15 @@ export function BatchAlignDialog({
         </div>
 
         <footer className="modal-actions">
-          <button onClick={onClose}>
-            {running ? "ซ่อนไว้เบื้องหลัง" : t("align.close")}
+          <button onClick={onClose}>{t("align.close")}</button>
+          <button
+            className="primary"
+            onClick={confirmSelection}
+            disabled={summary.selected === 0}
+          >
+            <CheckCircle2 size={14} />{" "}
+            {t("batchAlign.confirmSelection", { count: summary.selected })}
           </button>
-          {running ? (
-            <button
-              className="danger"
-              disabled={stopping}
-              onClick={() => {
-                stopRef.current = true;
-                setStopping(true);
-              }}
-            >
-              <Square size={13} />{" "}
-              {stopping ? t("toolbar.stopping") : t("toolbar.stop")}
-            </button>
-          ) : (
-            <button
-              className="primary"
-              onClick={runBatch}
-              disabled={summary.selected === 0}
-            >
-              <Play size={14} />{" "}
-              {t("batchAlign.run", { count: summary.selected })}
-            </button>
-          )}
         </footer>
       </div>
     </div>

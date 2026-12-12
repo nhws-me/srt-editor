@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { invoke } from "@tauri-apps/api/core";
 import {
   Cloud,
   FolderPlus,
@@ -25,7 +26,6 @@ import {
   mergeQueueItems,
   onedriveFreeSpace,
   removeQueueItem,
-  scanMediaFolder,
   summarizeQueue,
   type BatchItem,
   type BatchOptions,
@@ -39,13 +39,32 @@ import {
   type UsageSummary,
 } from "../lib/budget/usage";
 
-export function BatchDialog({ onClose }: { onClose: () => void }) {
+export function BatchDialog({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
   const settings = useAppStore((s) => s.settings);
   const saveSettings = useAppStore((s) => s.saveSettings);
   const appendLog = useAppStore((s) => s.appendLog);
+  const storedItems = useAppStore((s) => s.batchItems);
+  const setBatchField = useAppStore((s) => s.setBatchField);
+  const batchStartRequested = useAppStore((s) => s.batchStartRequested);
   const t = useT();
 
-  const [items, setItems] = useState<BatchItem[]>([]);
+  const [items, setItemsState] = useState<BatchItem[]>(storedItems);
+  const setItems = (
+    action: BatchItem[] | ((previous: BatchItem[]) => BatchItem[]),
+  ) => {
+    setItemsState((previous) => {
+      const next =
+        typeof action === "function" ? action(previous) : action;
+      setBatchField({ batchItems: next });
+      return next;
+    });
+  };
   const [running, setRunning] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [chunkProgress, setChunkProgress] = useState<{
@@ -72,6 +91,10 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     void refreshUsage();
   }, []);
+
+  useEffect(() => {
+    setItemsState(storedItems);
+  }, [storedItems]);
 
   const updateOpts = (patch: Partial<BatchOptions>) => {
     const next = { ...opts, ...patch };
@@ -103,15 +126,52 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
     });
   };
 
-  const addFolder = async () => {
-    const folder = await openDialog({ directory: true, multiple: false });
-    if (typeof folder !== "string") return;
+  const addFiles = async () => {
+    const picked = await openDialog({
+      multiple: true,
+      filters: [
+        {
+          name: "Audio / Video",
+          extensions: [
+            "mp3", "wav", "m4a", "aac", "flac", "ogg", "opus",
+            "mp4", "mkv", "mov", "m4v", "webm", "avi", "wmv",
+          ],
+        },
+      ],
+    });
+    const paths = Array.isArray(picked)
+      ? picked
+      : typeof picked === "string"
+        ? [picked]
+        : [];
+    if (paths.length === 0) return;
     try {
-      const scanned = await scanMediaFolder(folder, opts.recursive);
+      const scanned = await Promise.all(
+        paths.map(async (path) => {
+          const name = path.split(/[\\/]/).pop() ?? path;
+          const base = path.replace(/\.[^.\\/]+$/, "");
+          const srtPath = `${base}.srt`;
+          const txtPath = `${base}.txt`;
+          const [hasSrt, hasTxt] = await Promise.all([
+            invoke<boolean>("path_exists", { path: srtPath }),
+            invoke<boolean>("path_exists", { path: txtPath }),
+          ]);
+          return {
+            path,
+            name,
+            srtPath,
+            txtPath,
+            hasSrt,
+            hasTxt,
+            isCloudOnly: false,
+            sizeBytes: 0,
+          };
+        }),
+      );
       const nextItems = buildQueueItems(scanned, opts.skipExistingSrt);
       setItems((prev) => mergeQueueItems(prev, nextItems));
       appendLog(
-        `Batch scan: ${scanned.length} media file(s) in ${folder}`,
+        `Batch selection: ${scanned.length} media file(s)`,
         "ok",
       );
     } catch (e) {
@@ -141,6 +201,11 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
     stopRef.current = false;
     setStopping(false);
     setRunning(true);
+    setBatchField({
+      batchRunning: true,
+      batchStopping: false,
+      batchStartRequested: false,
+    });
 
     let doneCount = 0;
     let errorCount = 0;
@@ -265,6 +330,11 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
     } finally {
       setRunning(false);
       setStopping(false);
+      setBatchField({
+        batchRunning: false,
+        batchStopping: false,
+        batchStartRequested: false,
+      });
       setChunkProgress(null);
       if (doneCount > 0 || errorCount > 0) {
         toast.ok(
@@ -274,9 +344,24 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
     }
   };
 
+  useEffect(() => {
+    if (
+      batchStartRequested &&
+      !running &&
+      items.some((item) => item.status === "pending")
+    ) {
+      void startQueue();
+    } else if (batchStartRequested) {
+      setBatchField({ batchStartRequested: false });
+    }
+    // startQueue intentionally reads the latest closure for the current queue.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batchStartRequested]);
+
   const requestStop = () => {
     stopRef.current = true;
     setStopping(true);
+    setBatchField({ batchStopping: true });
   };
 
   const summary = summarizeQueue(items);
@@ -284,6 +369,26 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
     budget.monthlyLimitUsd > 0
       ? Math.min(100, (usage.estimatedUsd / budget.monthlyLimitUsd) * 100)
       : 0;
+
+  if (!open) {
+    if (!running) return null;
+    return (
+      <div className="bg-progress-pill">
+        <Loader2 size={14} className="spin" />
+        <span>
+          {t("batch.title")} ({summary.done}/{summary.total})
+        </span>
+        <button
+          type="button"
+          className="danger"
+          disabled={stopping}
+          onClick={requestStop}
+        >
+          {stopping ? t("batch.stopping") : t("batch.stop")}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -395,15 +500,6 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
           <label className="check">
             <input
               type="checkbox"
-              checked={opts.recursive}
-              disabled={running}
-              onChange={(e) => updateOpts({ recursive: e.target.checked })}
-            />
-            <span>{t("batch.recursive")}</span>
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
               checked={opts.skipExistingSrt}
               disabled={running}
               onChange={(e) =>
@@ -454,8 +550,8 @@ export function BatchDialog({ onClose }: { onClose: () => void }) {
         </label>
 
         <div className="batch-actions">
-          <button type="button" onClick={addFolder} disabled={running}>
-            <FolderPlus size={14} /> {t("batch.addFolder")}
+          <button type="button" onClick={addFiles} disabled={running}>
+            <FolderPlus size={14} /> {t("batch.addFiles")}
           </button>
           <button
             type="button"

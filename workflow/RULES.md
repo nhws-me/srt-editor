@@ -183,3 +183,9 @@ Never commit a key — pass it via the environment.
 **Date**: 2026-12-12
 **Context**: `tokio::select!` compiled in tests because Tokio macros were enabled in dev-dependencies, but production code could not resolve the macro.
 **Rule**: When production code uses Tokio macros such as `tokio::select!`, enable the required features in `[dependencies]`; features declared only in `[dev-dependencies]` do not apply to the library build.
+
+## Rule: Batch folder selection confirms before running
+**Added by**: copilot
+**Date**: 2026-12-12
+**Context**: Folder batch actions previously mixed folder discovery with execution, and users could not distinguish items that already had `.srt` from items still needing work.
+**Rule**: A folder batch button opens a queue-selection dialog (folder picker plus per-file checkboxes/status). Existing `.srt` items are shown and excluded by default through “skip existing”. Confirming stores the queue; a separate explicit Align/Render button starts execution. Long-running work remains in Process/log status and never runs automatically inside the selection dialog.

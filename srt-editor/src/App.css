@@ -1899,6 +1899,25 @@ button.tab.current {
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
+}
+
+.align-api-key-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.align-api-key-row label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.align-api-key-row input {
+  width: 100%;
   flex-wrap: wrap;
 }
 
@@ -2362,22 +2381,6 @@ input[type="checkbox"] {
   accent-color: var(--accent);
 }
 
-.batch-video-photo-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-raised);
-}
-
-.batch-video-photo-summary .muted {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .batch-video-filter {
   display: inline-flex;

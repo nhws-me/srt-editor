@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Check,
   FolderOpen,
-  Image as ImageIcon,
   Link2,
   X,
 } from "lucide-react";
@@ -21,8 +20,6 @@ import type { UnmatchedTxt } from "../lib/align/batch";
 
 export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
   const savedItems = useAppStore((s) => s.videoBatchItems);
-  const photoPaths = useAppStore((s) => s.videoPhotoPaths);
-  const singlePhotoPath = useAppStore((s) => s.videoPhotoPath);
   const setVideoField = useAppStore((s) => s.setVideoField);
   const t = useT();
 
@@ -31,12 +28,6 @@ export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
   const [onlyExistingSrt, setOnlyExistingSrt] = useState(true);
   const [items, setItems] = useState<BatchVideoItem[]>(savedItems);
   const [unmatchedSrts, setUnmatchedSrts] = useState<UnmatchedTxt[]>([]);
-  const photos =
-    photoPaths.length > 0
-      ? photoPaths
-      : singlePhotoPath
-        ? [singlePhotoPath]
-        : [];
 
   const doScan = async (dir: string, rec: boolean) => {
     try {
@@ -70,7 +61,6 @@ export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
   };
 
   const selectedCount = items.filter((it) => it.selected && it.hasSrt).length;
-  const hasPhoto = photos.length > 0;
   const visibleItems = onlyExistingSrt
     ? items.filter((item) => item.hasSrt)
     : items;
@@ -134,16 +124,6 @@ export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
               {folder}
             </span>
           )}
-        </div>
-
-        <div className="batch-video-photo-summary">
-          <ImageIcon size={15} />
-          <strong>{t("batchVideo.sharedPhotoPicker")}</strong>
-          <span className="muted" style={{ fontSize: 12 }}>
-            {photos.length > 1
-              ? `${photos.length} รูป · ${photos[0].split(/[\\/]/).pop()}`
-              : photos[0]?.split(/[\\/]/).pop() ?? t("ambient.noPhoto")}
-          </span>
         </div>
 
         {items.length > 0 && (
@@ -257,7 +237,7 @@ export function BatchVideoDialog({ onClose }: { onClose: () => void }) {
           <button
             className="primary"
             onClick={confirmSelection}
-            disabled={selectedCount === 0 || !hasPhoto}
+            disabled={selectedCount === 0}
           >
             <Check size={14} />{" "}
             {t("batchVideo.confirmQueue", { count: selectedCount })}

@@ -12,9 +12,6 @@ Rules for all agents:
 > T-080 สุ่มลำดับรูปหลังภาพปกต่อวิดีโอ; ปิด `RANDOMIZE_PHOTO_SEQUENCE` เพื่อคืนลำดับรูปที่เลือกไว้ โดยยังคงรูปปกเดิม.
 
 ## In Progress
-
-- [x] **T-081** — Video Maker UI: replace theme/font dropdowns with palette and font-icon pickers; move Open SRT → Choose Photos → Make Multiple Videos beside Open Media; use the same multi-photo picker for batch rendering and display the selected SRT filename; filter batch videos to media with an `.srt`; reorganize the batch dialog; report post-render Open File failures; allow episode titles to omit `EP.###`; make “End flush with next cue” the default and remove its toggle; remove Waveform/layout toolbar actions _(copilot, 2026-12-12)_
-- [x] **T-082** — Subtitles workflow: add single-file Stop and reliable folder cancellation; filter folder transcription jobs by existing `.srt`; format elapsed/duration as h/m/s; remove the auto-match result window and Thai/Dhamma preset; order Open Media/Open SRT/Open TXT/Batch actions; add an API-key transcription action beside Align & Generate SRT _(copilot, 2026-12-12)_
 - [ ] **T-061** — Batch Queue + OneDrive Files On-Demand space-saving + `.txt` transcript export + $10/month API budget guard _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
 - [ ] **T-027** — Extracted WAV chunks are written to a timestamped dir under the system temp dir and never removed — every run leaks the whole audio track. Clean up after generation, or purge old `srt-editor/*` dirs at startup _(antigravity, 2026-12-08; code written, awaiting bun/cargo toolchain to run verification)_
 
@@ -47,13 +44,18 @@ Rules for all agents:
 - [ ] **T-038** — Resizable height for the player in the `top` layout (only width is resizable today)
 
 ## Done
+- [x] **T-085** — Batch alignment UI: “Choose Whole Folder” opens a queue dialog like Video Maker; it shows `.srt` status, skip-existing control, and missing `.txt` linking; confirming stores the queue and “Align & Generate SRT” starts it with xx/xx Process progress _(copilot, 2026-12-12)_
+- [x] **T-084** — Batch Video: remove all photo selection/state and its summary row from the batch-folder dialog; the batch run uses only the shared top-bar photo picker _(copilot, 2026-12-12)_
+- [x] **T-083** — Batch Subtitles: initial native-folder direct flow; superseded by T-085, which restores the queue-selection dialog requested by the Video Maker pattern _(copilot, 2026-12-12)_
+- [x] **T-081** — Video Maker UI: replace theme/font dropdowns with palette and font-icon pickers; move Open SRT → Choose Photos → Make Multiple Videos beside Open Media; use the same multi-photo picker for batch rendering and display the selected SRT filename; filter batch videos to media with an `.srt`; reorganize the batch dialog; remove the post-render Open Video button and keep Open Folder; default every aspect ratio and layout to selected; allow episode titles to omit `EP.###`; make “End flush with next cue” the default and remove its toggle; remove Waveform/layout toolbar actions _(copilot, 2026-12-12)_
+- [x] **T-082** — Subtitles workflow: add single-file Stop and reliable folder cancellation; change Batch Folder to multi-file selection; filter folder transcription jobs by existing `.srt`; format elapsed/duration as h/m/s; remove the transcript text zone and auto-match result window and Thai/Dhamma preset; order Open Media/Open SRT/Open TXT/Batch actions; add inline API-key entry beside the Transcribe via API-key action _(copilot, 2026-12-12)_
 - [x] **T-080** — Keep the selected first photo as cover but randomize the remaining photo order per batch video _(copilot, 2026-12-11)_
 - [x] **T-079** — Randomize selected layout order and smooth transition motion; independently randomize theme color intervals (30–60s), with rollback switches _(copilot, 2026-12-11)_
 - [x] **T-078** — Use the first selected photo as the intro cover, then transition to the next photo when the first subtitle cue begins _(copilot, 2026-12-11)_
 - [x] **T-068** — Keep Ambient Video Maker rendering on CUDA when practical by lowering the fixed memory reserve and deriving a bounded lazy subtitle-sprite cache from free VRAM _(copilot, 2026-12-11)_
 - [x] **T-069** — Convert CUDA RGB frames to BT.709 YUV420p before piping to ffmpeg and overlap encoding with rendering using a bounded writer queue _(copilot, 2026-12-11)_
 - [x] **T-070** — Translate Ambient Video Maker renderer, cache, encoder, progress and completion logs into plain Thai _(copilot, 2026-12-11)_
-- [x] **T-071** — Verified the existing render-completion dialog already offers one-click open-video and reveal-output-folder actions _(copilot, 2026-12-11)_
+- [x] **T-071** — Verified the render-completion dialog offers reveal-output-folder actions; T-081 later removed the one-click Open Video action _(copilot, 2026-12-11)_
 - [x] **T-072** — Emphasize the output-folder control and clearly show that it is required before rendering _(copilot, 2026-12-11)_
 - [x] **T-073** — Apply “End flush with next cue” to every selected audio clip with one click _(copilot, 2026-12-11)_
 - [x] **T-074** — Separate Ctrl/Shift range highlighting from checkmarks and let Space toggle the highlighted set _(copilot, 2026-12-11)_
